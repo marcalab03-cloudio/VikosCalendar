@@ -11,6 +11,7 @@ const state = {
   empMonth: new Date().getMonth(),
   admYear: new Date().getFullYear(),
   admMonth: new Date().getMonth(),
+  annYear: new Date().getFullYear(),
   admEmployees: [],
   admMonthShifts: [],
   // Stato modali
@@ -395,6 +396,168 @@ async function refreshEmployeeDetailList() {
   $('detail-emp-totals').textContent = `Totale: ${totH.toFixed(2)} ore — ${TU.formatEur(totEur)}`;
 }
 
+async function renderAdminAnnual() {
+  $('adm-year-label').textContent = `Anno ${state.annYear}`;
+
+  const [employees, shifts] = await Promise.all([
+    db.getAllEmployees(),
+    db.getYearShiftsAll(state.annYear)
+  ]);
+
+  const deptFilter = $('ann-dept-filter').value;
+  const empMap = new Map(employees.map((e) => [e.id, e]));
+
+  // Filtra i turni per reparto
+  const filteredShifts = shifts.filter((s) => {
+    const emp = empMap.get(s.user_id);
+    if (!emp) return false;
+    return deptFilter === 'all' || emp.department === deptFilter;
+  });
+
+  // Raggruppa per mese (0..11) e per dipendente
+  const monthsData = Array.from({ length: 12 }, (_, m) => ({
+    monthIndex: m,
+    hours: 0,
+    euro: 0,
+    byEmp: new Map() // userId -> { emp, hours, euro }
+  }));
+
+  const empAnnual = new Map(); // userId -> { emp, hours, euro, monthsSet }
+
+  let yearHours = 0;
+  let yearEuro = 0;
+
+  for (const s of filteredShifts) {
+    const emp = empMap.get(s.user_id);
+    if (!emp) continue;
+    const monthIndex = Number(s.work_date.split('-')[1]) - 1;
+    const h = Number(s.total_hours || 0);
+    const rate = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+    const eur = h * rate;
+
+    yearHours += h;
+    yearEuro += eur;
+
+    const mObj = monthsData[monthIndex];
+    mObj.hours += h;
+    mObj.euro += eur;
+    if (!mObj.byEmp.has(emp.id)) {
+      mObj.byEmp.set(emp.id, { emp, hours: 0, euro: 0 });
+    }
+    const me = mObj.byEmp.get(emp.id);
+    me.hours += h;
+    me.euro += eur;
+
+    if (!empAnnual.has(emp.id)) {
+      empAnnual.set(emp.id, { emp, hours: 0, euro: 0, monthsSet: new Set() });
+    }
+    const ea = empAnnual.get(emp.id);
+    ea.hours += h;
+    ea.euro += eur;
+    ea.monthsSet.add(monthIndex);
+  }
+
+  const activeMonthsCount = monthsData.filter((m) => m.hours > 0).length;
+
+  $('ann-kpi-hours').textContent = `${yearHours.toFixed(2)} h`;
+  $('ann-kpi-total').textContent = TU.formatEur(yearEuro);
+  $('ann-kpi-months').textContent = `${activeMonthsCount} / 12`;
+
+  // Render mese per mese (i mesi con turni in alto o in ordine cronologico inverso)
+  const monthsListEl = $('ann-months-list');
+  monthsListEl.innerHTML = '';
+
+  const now = new Date();
+  const maxMonth = state.annYear === now.getFullYear() ? now.getMonth() : 11;
+
+  for (let m = maxMonth; m >= 0; m--) {
+    const md = monthsData[m];
+    const hasData = md.hours > 0;
+    const card = document.createElement('div');
+    card.className = `annual-month-card ${hasData ? '' : 'empty-month'}`;
+
+    const monthName = new Date(state.annYear, m, 1).toLocaleDateString('it-IT', { month: 'long' });
+
+    let breakdownHtml = '';
+    if (hasData) {
+      const chips = Array.from(md.byEmp.values())
+        .sort((a, b) => b.euro - a.euro)
+        .map((item) => `
+          <span class="annual-emp-chip">
+            ${escapeHtml(item.emp.full_name)}: <strong>${item.hours.toFixed(1)}h</strong> (${TU.formatEur(item.euro)})
+          </span>
+        `).join('');
+      breakdownHtml = `<div class="annual-month-breakdown">${chips}</div>`;
+    }
+
+    card.innerHTML = `
+      <div class="annual-month-head">
+        <div class="annual-month-name">
+          ${monthName} ${state.annYear}
+          ${hasData ? `<span class="badge badge-open">${md.byEmp.size} dip.</span>` : '<span class="badge badge-lock">Nessun turno</span>'}
+        </div>
+        <div class="summary-amounts">
+          <div class="summary-total-eur">${TU.formatEur(md.euro)}</div>
+          <div class="summary-total-h">${md.hours.toFixed(2)} ore</div>
+        </div>
+      </div>
+      ${breakdownHtml}
+    `;
+
+    card.addEventListener('click', async () => {
+      state.admYear = state.annYear;
+      state.admMonth = m;
+      switchAdminTab('summary');
+      await renderAdminSummary();
+    });
+
+    monthsListEl.appendChild(card);
+  }
+
+  // Render totale annuale per dipendente
+  const empListEl = $('ann-employees-list');
+  empListEl.innerHTML = '';
+
+  const sortedEmps = Array.from(empAnnual.values()).sort((a, b) => b.euro - a.euro);
+  if (sortedEmps.length === 0) {
+    empListEl.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun turno registrato in questo anno.</p>';
+    return;
+  }
+
+  for (const item of sortedEmps) {
+    const row = document.createElement('div');
+    row.className = 'summary-row';
+    row.style.cursor = 'default';
+    row.innerHTML = `
+      <div>
+        <div class="summary-name">
+          ${escapeHtml(item.emp.full_name)}
+          ${deptBadge(item.emp.department)}
+          ${item.emp.is_active ? '' : '<span class="badge badge-archived">Archiviato</span>'}
+        </div>
+        <div class="summary-meta">
+          Ha lavorato in <strong>${item.monthsSet.size}</strong> ${item.monthsSet.size === 1 ? 'mese' : 'mesi'} • Paga attuale: ${TU.formatEur(item.emp.hourly_rate)}/h
+        </div>
+      </div>
+      <div class="summary-amounts">
+        <div class="summary-total-eur">${TU.formatEur(item.euro)}</div>
+        <div class="summary-total-h">${item.hours.toFixed(2)} ore</div>
+      </div>
+    `;
+    empListEl.appendChild(row);
+  }
+}
+
+function switchAdminTab(tabName) {
+  $('nav-summary').classList.toggle('active', tabName === 'summary');
+  $('nav-annual').classList.toggle('active', tabName === 'annual');
+  $('nav-employees').classList.toggle('active', tabName === 'employees');
+
+  $('admin-summary-tab').classList.toggle('hidden', tabName !== 'summary');
+  $('admin-annual-tab').classList.toggle('hidden', tabName !== 'annual');
+  $('admin-employees-tab').classList.toggle('hidden', tabName !== 'employees');
+}
+
 async function renderAdminEmployees() {
   const [employees, invites] = await Promise.all([
     db.getAllEmployees(),
@@ -707,20 +870,30 @@ function bindEvents() {
 
   // Admin: navigazione tab
   $('nav-summary').addEventListener('click', async () => {
-    $('nav-summary').classList.add('active');
-    $('nav-employees').classList.remove('active');
-    $('admin-summary-tab').classList.remove('hidden');
-    $('admin-employees-tab').classList.add('hidden');
+    switchAdminTab('summary');
     await renderAdminSummary();
   });
 
+  $('nav-annual').addEventListener('click', async () => {
+    switchAdminTab('annual');
+    await renderAdminAnnual();
+  });
+
   $('nav-employees').addEventListener('click', async () => {
-    $('nav-employees').classList.add('active');
-    $('nav-summary').classList.remove('active');
-    $('admin-employees-tab').classList.remove('hidden');
-    $('admin-summary-tab').classList.add('hidden');
+    switchAdminTab('employees');
     await renderAdminEmployees();
   });
+
+  // Admin: anno prec/succ e filtro reparto (Annuale)
+  $('adm-prev-year').addEventListener('click', () => {
+    state.annYear--;
+    renderAdminAnnual();
+  });
+  $('adm-next-year').addEventListener('click', () => {
+    state.annYear++;
+    renderAdminAnnual();
+  });
+  $('ann-dept-filter').addEventListener('change', renderAdminAnnual);
 
   // Admin: mese prec/succ e filtro reparto
   $('adm-prev-month').addEventListener('click', () => {

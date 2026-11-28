@@ -153,9 +153,10 @@
     <!-- ==================================================================== -->
     <main id="admin-view" class="container hidden">
       <!-- Navigazione tab admin -->
-      <nav class="admin-nav">
-        <button id="nav-summary" class="admin-tab active" type="button">📊 Riepilogo Mensile</button>
-        <button id="nav-employees" class="admin-tab" type="button">👥 Dipendenti & Inviti</button>
+      <nav class="admin-nav admin-nav-3">
+        <button id="nav-summary" class="admin-tab active" type="button">📊 Mensile</button>
+        <button id="nav-annual" class="admin-tab" type="button">📅 Annuale</button>
+        <button id="nav-employees" class="admin-tab" type="button">👥 Dipendenti</button>
       </nav>
 
       <!-- TAB 1: RIEPILOGO MENSILE -->
@@ -197,7 +198,53 @@
         </div>
       </section>
 
-      <!-- TAB 2: GESTIONE DIPENDENTI & INVITI -->
+      <!-- TAB 2: PANORAMICA ANNUALE -->
+      <section id="admin-annual-tab" class="hidden">
+        <div class="month-bar">
+          <button id="adm-prev-year" class="btn btn-icon" aria-label="Anno precedente">◀</button>
+          <h2 id="adm-year-label" class="month-label">Anno</h2>
+          <button id="adm-next-year" class="btn btn-icon" aria-label="Anno successivo">▶</button>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Ore totali anno</div>
+            <div id="ann-kpi-hours" class="kpi-value">0.00 h</div>
+          </div>
+          <div class="kpi-card highlight">
+            <div class="kpi-label">Totale dovuto anno</div>
+            <div id="ann-kpi-total" class="kpi-value">0,00 €</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Mesi con turni</div>
+            <div id="ann-kpi-months" class="kpi-value">0 / 12</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Resoconto mese per mese</h3>
+            <div class="filter-row">
+              <select id="ann-dept-filter" class="select-sm">
+                <option value="all">Tutti i reparti</option>
+                <option value="sala">🍽️ Sala</option>
+                <option value="cucina">👨‍🍳 Cucina</option>
+                <option value="altro">Altro</option>
+              </select>
+            </div>
+          </div>
+          <div id="ann-months-list" class="annual-months-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Totale annuale per dipendente</h3>
+          </div>
+          <div id="ann-employees-list" class="summary-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: GESTIONE DIPENDENTI & INVITI -->
       <section id="admin-employees-tab" class="hidden">
         <!-- Nuovo invito rapido -->
         <div class="card">

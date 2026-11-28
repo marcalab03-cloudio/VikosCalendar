@@ -515,6 +515,75 @@ body {
   border: 1px solid var(--border);
 }
 
+.admin-nav-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/* Panoramica Annuale */
+.annual-months-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.annual-month-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  background: #fff;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.annual-month-card:hover {
+  border-color: var(--accent);
+  background: #f8fafc;
+}
+
+.annual-month-card.empty-month {
+  opacity: 0.6;
+  background: #f8fafc;
+}
+
+.annual-month-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.annual-month-name {
+  font-weight: 700;
+  font-size: 1rem;
+  text-transform: capitalize;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.annual-month-breakdown {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.annual-emp-chip {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 0.82rem;
+  color: var(--text);
+}
+
+.annual-emp-chip strong {
+  color: var(--primary);
+}
+
 .admin-tab {
   border: none;
   background: transparent;

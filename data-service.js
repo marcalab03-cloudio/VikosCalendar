@@ -71,7 +71,7 @@ window.TimeUtils = {
 class DemoDataService {
   constructor() {
     this.isDemo = true;
-    this.STORAGE_KEY = 'vikos_turni_demo_v1';
+    this.STORAGE_KEY = 'vikos_turni_demo_v2';
     this.SESSION_KEY = 'vikos_turni_demo_session';
     this._ensureSeed();
   }
@@ -104,6 +104,13 @@ class DemoDataService {
       return window.TimeUtils.toDateISO(d);
     };
 
+    const makePrevMonthDate = (monthsBack, dayNum) => {
+      const targetMonth = m - monthsBack;
+      if (targetMonth < 0) return null; // resta nell'anno corrente per la demo annuale
+      const d = new Date(y, targetMonth, dayNum);
+      return window.TimeUtils.toDateISO(d);
+    };
+
     const profiles = [
       { id: 'u-admin', full_name: 'Titolare Vikos', email: 'capo@vikos.demo', role: 'admin', department: 'altro', hourly_rate: 0, is_active: true },
       { id: 'u-marco', full_name: 'Marco Rossi', email: 'marco@vikos.demo', role: 'employee', department: 'sala', hourly_rate: 9.50, is_active: true },
@@ -130,6 +137,35 @@ class DemoDataService {
       // Matteo (archiviato, ma ha ore nello storico del mese!)
       { id: 's-9', user_id: 'u-ex', work_date: makeDate(7), lunch_start: null, lunch_end: null, dinner_start: '19:00', dinner_end: '23:00', hourly_rate_snapshot: 8.50, notes: 'Ultimo turno' }
     ];
+
+    // Turni demo nei mesi precedenti dell'anno corrente (per testare subito la vista Annuale)
+    const pastDemos = [
+      { mBack: 1, day: 5, uid: 'u-marco', ls: '11:30', le: '15:00', ds: '18:30', de: '23:30', rate: 9.50 },
+      { mBack: 1, day: 12, uid: 'u-marco', ls: null, le: null, ds: '19:00', de: '00:00', rate: 9.50 },
+      { mBack: 1, day: 5, uid: 'u-luca', ls: '10:30', le: '15:30', ds: '18:00', de: '23:30', rate: 11.50 },
+      { mBack: 1, day: 19, uid: 'u-luca', ls: '11:00', le: '15:00', ds: '18:30', de: '23:30', rate: 11.50 },
+      { mBack: 1, day: 12, uid: 'u-sofia', ls: '12:00', le: '15:30', ds: '19:00', de: '23:30', rate: 8.50 },
+      { mBack: 1, day: 18, uid: 'u-ex', ls: null, le: null, ds: '19:00', de: '23:30', rate: 8.50 },
+      { mBack: 2, day: 8, uid: 'u-marco', ls: '11:30', le: '15:00', ds: '19:00', de: '23:30', rate: 9.00 },
+      { mBack: 2, day: 15, uid: 'u-luca', ls: '10:30', le: '15:00', ds: '18:00', de: '23:30', rate: 11.00 },
+      { mBack: 2, day: 22, uid: 'u-ex', ls: '12:00', le: '15:00', ds: '19:00', de: '23:00', rate: 8.50 }
+    ];
+    pastDemos.forEach((p, idx) => {
+      const wd = makePrevMonthDate(p.mBack, p.day);
+      if (wd) {
+        rawShifts.push({
+          id: `s-past-${idx}`,
+          user_id: p.uid,
+          work_date: wd,
+          lunch_start: p.ls,
+          lunch_end: p.le,
+          dinner_start: p.ds,
+          dinner_end: p.de,
+          hourly_rate_snapshot: p.rate,
+          notes: ''
+        });
+      }
+    });
 
     // Evita date duplicate se siamo nei primi giorni del mese
     const uniqueMap = new Map();
@@ -267,6 +303,13 @@ class DemoDataService {
   async getMonthShiftsAll(year, monthIndex) {
     const db = this._load();
     const { start, end } = window.TimeUtils.getMonthRange(year, monthIndex);
+    return db.shifts.filter((s) => s.work_date >= start && s.work_date <= end);
+  }
+
+  async getYearShiftsAll(year) {
+    const db = this._load();
+    const start = `${year}-01-01`;
+    const end = `${year}-12-31`;
     return db.shifts.filter((s) => s.work_date >= start && s.work_date <= end);
   }
 
@@ -442,6 +485,18 @@ class SupabaseDataService {
 
   async getMonthShiftsAll(year, monthIndex) {
     const { start, end } = window.TimeUtils.getMonthRange(year, monthIndex);
+    const { data, error } = await this.client
+      .from('shifts')
+      .select('*')
+      .gte('work_date', start)
+      .lte('work_date', end);
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async getYearShiftsAll(year) {
+    const start = `${year}-01-01`;
+    const end = `${year}-12-31`;
     const { data, error } = await this.client
       .from('shifts')
       .select('*')
