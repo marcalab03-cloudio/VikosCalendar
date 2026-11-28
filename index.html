@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="theme-color" content="#1e3a5f" />
+  <title>Vikos Turni — Gestione Ore</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="./style.css" />
+  <!-- Supabase JS SDK (usato solo quando config.js ha le chiavi Supabase) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+  <!-- Banner Modalità Demo (nascosto automaticamente quando Supabase è configurato) -->
+  <div id="demo-banner" class="demo-banner hidden">
+    <span>🧪 <strong>Modalità Demo</strong> (dati salvati solo sul tuo browser)</span>
+    <button id="btn-reset-demo" class="btn-link-light" title="Ripristina dati demo iniziali">Ripristina demo</button>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- SCHERMATA AUTENTICAZIONE (Login + Registrazione con Codice Invito)     -->
+  <!-- ====================================================================== -->
+  <main id="auth-view" class="auth-container hidden">
+    <div class="auth-card">
+      <div class="brand-header">
+        <img src="./icon.svg" alt="Vikos Turni" class="brand-logo" />
+        <h1>Vikos Turni</h1>
+        <p class="muted">Gestione ore e presenze ristorante</p>
+      </div>
+
+      <div class="tabs-inline">
+        <button id="tab-login" class="tab-btn active" type="button">Accedi</button>
+        <button id="tab-register" class="tab-btn" type="button">Nuovo dipendente</button>
+      </div>
+
+      <!-- Form Login -->
+      <form id="login-form" class="stack">
+        <label class="field">
+          <span>Email</span>
+          <input type="email" id="login-email" required placeholder="nome@esempio.it" autocomplete="email" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input type="password" id="login-password" required placeholder="••••••••" autocomplete="current-password" />
+        </label>
+        <p id="login-error" class="error-msg hidden"></p>
+        <button type="submit" class="btn btn-primary btn-full">Entra</button>
+      </form>
+
+      <!-- Form Registrazione con Codice Invito -->
+      <form id="register-form" class="stack hidden">
+        <p class="info-box">Inserisci il <strong>codice invito</strong> fornito dal capo per creare il tuo account personale.</p>
+        <label class="field">
+          <span>Codice invito</span>
+          <input type="text" id="reg-code" required placeholder="es. VIK-4821" style="text-transform:uppercase" />
+        </label>
+        <label class="field">
+          <span>La tua email</span>
+          <input type="email" id="reg-email" required placeholder="nome@esempio.it" autocomplete="email" />
+        </label>
+        <label class="field">
+          <span>Scegli una password (min. 6 caratteri)</span>
+          <input type="password" id="reg-password" required minlength="6" placeholder="••••••••" autocomplete="new-password" />
+        </label>
+        <p id="register-error" class="error-msg hidden"></p>
+        <p id="register-success" class="success-msg hidden"></p>
+        <button type="submit" class="btn btn-primary btn-full">Crea account</button>
+      </form>
+
+      <!-- Accesso rapido Demo -->
+      <div id="demo-quick-login" class="demo-quick hidden">
+        <div class="divider"><span>Accesso rapido demo</span></div>
+        <div class="quick-grid">
+          <button type="button" class="btn btn-secondary" data-demo-email="capo@vikos.demo">👑 Capo (Admin)</button>
+          <button type="button" class="btn btn-secondary" data-demo-email="marco@vikos.demo">🍽️ Marco (Sala)</button>
+          <button type="button" class="btn btn-secondary" data-demo-email="luca@vikos.demo">👨‍🍳 Luca (Cucina)</button>
+        </div>
+        <p class="muted small-text">Password demo per tutti: <code>demo123</code></p>
+      </div>
+    </div>
+  </main>
+
+  <!-- ====================================================================== -->
+  <!-- APPLICAZIONE PRINCIPALE                                                -->
+  <!-- ====================================================================== -->
+  <div id="app-view" class="hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <img src="./icon.svg" alt="" class="topbar-logo" />
+        <div>
+          <div class="topbar-title">Vikos Turni</div>
+          <div id="user-badge" class="topbar-sub"></div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <button id="btn-logout" class="btn btn-ghost">Esci</button>
+      </div>
+    </header>
+
+    <!-- ==================================================================== -->
+    <!-- VISTA DIPENDENTE                                                     -->
+    <!-- ==================================================================== -->
+    <main id="employee-view" class="container hidden">
+      <!-- Selettore Mese -->
+      <section class="month-bar">
+        <button id="emp-prev-month" class="btn btn-icon" aria-label="Mese precedente">◀</button>
+        <h2 id="emp-month-label" class="month-label">Mese</h2>
+        <button id="emp-next-month" class="btn btn-icon" aria-label="Mese successivo">▶</button>
+      </section>
+
+      <!-- Riepilogo Personale del Mese -->
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Ore nel mese</div>
+          <div id="emp-kpi-hours" class="kpi-value">0.00 h</div>
+        </div>
+        <div class="kpi-card highlight">
+          <div class="kpi-label">Guadagno maturato</div>
+          <div id="emp-kpi-earn" class="kpi-value">0,00 €</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">La tua paga oraria</div>
+          <div id="emp-kpi-rate" class="kpi-value">0,00 €/h</div>
+        </div>
+      </section>
+
+      <!-- Azione rapida Oggi / Ieri -->
+      <section class="quick-actions-card">
+        <div>
+          <strong>Inserimento rapido</strong>
+          <p class="muted small-text">Puoi inserire o modificare i turni di <strong>oggi</strong> e di <strong>ieri</strong> (blocco automatico dopo 24 ore).</p>
+        </div>
+        <div class="btn-row">
+          <button id="btn-add-today" class="btn btn-primary">+ Turno di Oggi</button>
+          <button id="btn-add-yesterday" class="btn btn-secondary">Modifica Ieri</button>
+        </div>
+      </section>
+
+      <!-- Lista giorni del mese -->
+      <section class="card">
+        <div class="card-header">
+          <h3>I tuoi turni del mese</h3>
+          <span class="muted small-text">Tocca un giorno modificabile per inserire/modificare</span>
+        </div>
+        <div id="emp-days-list" class="days-list"></div>
+      </section>
+    </main>
+
+    <!-- ==================================================================== -->
+    <!-- VISTA CAPO (ADMIN)                                                   -->
+    <!-- ==================================================================== -->
+    <main id="admin-view" class="container hidden">
+      <!-- Navigazione tab admin -->
+      <nav class="admin-nav">
+        <button id="nav-summary" class="admin-tab active" type="button">📊 Riepilogo Mensile</button>
+        <button id="nav-employees" class="admin-tab" type="button">👥 Dipendenti & Inviti</button>
+      </nav>
+
+      <!-- TAB 1: RIEPILOGO MENSILE -->
+      <section id="admin-summary-tab">
+        <div class="month-bar">
+          <button id="adm-prev-month" class="btn btn-icon" aria-label="Mese precedente">◀</button>
+          <h2 id="adm-month-label" class="month-label">Mese</h2>
+          <button id="adm-next-month" class="btn btn-icon" aria-label="Mese successivo">▶</button>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Ore totali squadra</div>
+            <div id="adm-kpi-hours" class="kpi-value">0.00 h</div>
+          </div>
+          <div class="kpi-card highlight">
+            <div class="kpi-label">Totale dovuto mese</div>
+            <div id="adm-kpi-total" class="kpi-value">0,00 €</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Dipendenti con turni</div>
+            <div id="adm-kpi-active" class="kpi-value">0</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Dettaglio per dipendente</h3>
+            <div class="filter-row">
+              <select id="adm-dept-filter" class="select-sm">
+                <option value="all">Tutti i reparti</option>
+                <option value="sala">🍽️ Sala</option>
+                <option value="cucina">👨‍🍳 Cucina</option>
+                <option value="altro">Altro</option>
+              </select>
+            </div>
+          </div>
+          <div id="adm-summary-list" class="summary-list"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: GESTIONE DIPENDENTI & INVITI -->
+      <section id="admin-employees-tab" class="hidden">
+        <!-- Nuovo invito rapido -->
+        <div class="card">
+          <div class="card-header">
+            <h3>+ Aggiungi nuovo dipendente (codice invito)</h3>
+          </div>
+          <form id="invite-form" class="inline-form">
+            <label class="field">
+              <span>Nome e Cognome</span>
+              <input type="text" id="inv-name" required placeholder="es. Giulia Verdi" />
+            </label>
+            <label class="field">
+              <span>Reparto</span>
+              <select id="inv-dept">
+                <option value="sala">🍽️ Sala</option>
+                <option value="cucina">👨‍🍳 Cucina</option>
+                <option value="altro">Altro</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Paga oraria (€)</span>
+              <input type="number" id="inv-rate" step="0.50" min="0" required placeholder="9.00" />
+            </label>
+            <button type="submit" class="btn btn-primary">Genera codice</button>
+          </form>
+          <div id="invite-result" class="invite-result hidden"></div>
+        </div>
+
+        <!-- Lista inviti in sospeso -->
+        <div id="pending-invites-card" class="card hidden">
+          <div class="card-header">
+            <h3>Codici invito in attesa di attivazione</h3>
+          </div>
+          <div id="pending-invites-list" class="simple-list"></div>
+        </div>
+
+        <!-- Lista dipendenti registrati -->
+        <div class="card">
+          <div class="card-header">
+            <h3>Dipendenti registrati</h3>
+            <label class="checkbox-inline small-text">
+              <input type="checkbox" id="show-archived" /> Mostra archiviati
+            </label>
+          </div>
+          <div id="adm-employees-list" class="employees-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE: INSERIMENTO / MODIFICA TURNO                                   -->
+  <!-- ====================================================================== -->
+  <div id="shift-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h3 id="shift-modal-title">Turno</h3>
+          <div id="shift-modal-subtitle" class="muted small-text"></div>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="shift-modal">&times;</button>
+      </div>
+
+      <form id="shift-form" class="stack">
+        <!-- Pranzo -->
+        <div class="shift-block">
+          <label class="checkbox-row">
+            <input type="checkbox" id="chk-lunch" />
+            <span><strong>☀️ Turno Pranzo</strong> (10:00 – 17:00)</span>
+          </label>
+          <div id="lunch-times" class="time-row hidden">
+            <label class="field">
+              <span>Inizio</span>
+              <select id="lunch-start"></select>
+            </label>
+            <label class="field">
+              <span>Fine</span>
+              <select id="lunch-end"></select>
+            </label>
+          </div>
+        </div>
+
+        <!-- Cena -->
+        <div class="shift-block">
+          <label class="checkbox-row">
+            <input type="checkbox" id="chk-dinner" />
+            <span><strong>🌙 Turno Cena</strong> (17:00 – 03:00)</span>
+          </label>
+          <div id="dinner-times" class="time-row hidden">
+            <label class="field">
+              <span>Inizio</span>
+              <select id="dinner-start"></select>
+            </label>
+            <label class="field">
+              <span>Fine</span>
+              <select id="dinner-end"></select>
+            </label>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Note (opzionale)</span>
+          <input type="text" id="shift-notes" placeholder="es. evento privato, chiusura cucina..." maxlength="120" />
+        </label>
+
+        <div id="shift-preview" class="shift-preview">
+          Totale turno: <strong>0.00 ore</strong> — <strong>0,00 €</strong>
+        </div>
+
+        <p id="shift-error" class="error-msg hidden"></p>
+
+        <div class="modal-actions">
+          <button type="button" id="btn-delete-shift" class="btn btn-danger hidden">Elimina</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary" data-close-modal="shift-modal">Annulla</button>
+          <button type="submit" class="btn btn-primary">Salva turno</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE ADMIN: DETTAGLIO MENSILE SINGOLO DIPENDENTE                     -->
+  <!-- ====================================================================== -->
+  <div id="emp-detail-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="detail-emp-name">Dipendente</h3>
+          <div id="detail-emp-sub" class="muted small-text"></div>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="emp-detail-modal">&times;</button>
+      </div>
+
+      <div class="detail-toolbar">
+        <div id="detail-emp-totals" class="detail-totals"></div>
+        <div class="btn-row">
+          <input type="date" id="admin-add-shift-date" class="input-sm" />
+          <button type="button" id="btn-admin-add-shift" class="btn btn-primary btn-sm">+ Aggiungi/Modifica giorno</button>
+        </div>
+      </div>
+
+      <div id="detail-shifts-list" class="days-list"></div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE ADMIN: MODIFICA DIPENDENTE (Paga / Reparto / Stato)             -->
+  <!-- ====================================================================== -->
+  <div id="edit-emp-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>Modifica dipendente</h3>
+        <button type="button" class="btn-close" data-close-modal="edit-emp-modal">&times;</button>
+      </div>
+      <form id="edit-emp-form" class="stack">
+        <label class="field">
+          <span>Nome e Cognome</span>
+          <input type="text" id="edit-emp-name" required />
+        </label>
+        <label class="field">
+          <span>Reparto</span>
+          <select id="edit-emp-dept">
+            <option value="sala">🍽️ Sala</option>
+            <option value="cucina">👨‍🍳 Cucina</option>
+            <option value="altro">Altro</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Paga oraria (€/ora)</span>
+          <input type="number" id="edit-emp-rate" step="0.25" min="0" required />
+        </label>
+        <p class="muted small-text">
+          La nuova paga si applicherà ai nuovi turni inseriti da ora in poi; i turni già salvati nei mesi passati mantengono la paga precedente.
+        </p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="edit-emp-modal">Annulla</button>
+          <button type="submit" class="btn btn-primary">Salva modifiche</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast notifiche -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="./config.js"></script>
+  <script src="./data-service.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

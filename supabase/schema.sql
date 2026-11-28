@@ -1,0 +1,243 @@
+-- ============================================================================
+-- VIKOS TURNI - Schema Database Supabase (PostgreSQL + RLS)
+-- Incolla tutto questo file nel SQL Editor di Supabase e clicca "Run".
+-- ============================================================================
+
+-- 1. TABELLA PROFILI DIPENDENTI
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  full_name text not null,
+  email text not null,
+  role text not null default 'employee' check (role in ('admin', 'employee')),
+  department text not null default 'sala' check (department in ('cucina', 'sala', 'altro')),
+  hourly_rate numeric(8,2) not null default 0.00 check (hourly_rate >= 0),
+  is_active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+-- 2. TABELLA INVITI (per aggiungere nuovi camerieri/cuochi in 10 secondi)
+create table if not exists public.invites (
+  code text primary key,
+  full_name text not null,
+  department text not null default 'sala' check (department in ('cucina', 'sala', 'altro')),
+  hourly_rate numeric(8,2) not null default 0.00 check (hourly_rate >= 0),
+  used boolean not null default false,
+  used_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+-- 3. TABELLA TURNI GIORNALIERI
+create table if not exists public.shifts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  work_date date not null,
+  lunch_start time,
+  lunch_end time,
+  dinner_start time,
+  dinner_end time,
+  total_hours numeric(5,2) not null default 0.00,
+  hourly_rate_snapshot numeric(8,2) not null default 0.00,
+  notes text default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique(user_id, work_date)
+);
+
+-- Indici utili per query mensili veloci
+create index if not exists idx_shifts_work_date on public.shifts(work_date);
+create index if not exists idx_shifts_user_date on public.shifts(user_id, work_date);
+
+-- ============================================================================
+-- FUNZIONI HELPER & TRIGGER
+-- ============================================================================
+
+-- Controlla se l'utente corrente è admin
+create or replace function public.is_admin()
+returns boolean
+language sql
+security definer
+stable
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin' and is_active = true
+  );
+$$;
+
+-- Controlla se l'utente corrente è attivo
+create or replace function public.is_active_user()
+returns boolean
+language sql
+security definer
+stable
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and is_active = true
+  );
+$$;
+
+-- Calcola ore tra due orari gestendo il passaggio oltre mezzanotte
+create or replace function public.calc_shift_hours(t_start time, t_end time)
+returns numeric
+language plpgsql
+immutable
+as $$
+declare
+  mins numeric;
+begin
+  if t_start is null or t_end is null then
+    return 0;
+  end if;
+  mins := extract(epoch from (t_end - t_start)) / 60.0;
+  if mins < 0 then
+    mins := mins + 1440; -- passa mezzanotte
+  end if;
+  return round(mins / 60.0, 2);
+end;
+$$;
+
+-- Trigger: calcola automaticamente total_hours, updated_at e fotografa la paga oraria
+create or replace function public.before_shift_write()
+returns trigger
+language plpgsql
+security definer
+as $$
+declare
+  emp_rate numeric(8,2);
+begin
+  new.total_hours :=
+    public.calc_shift_hours(new.lunch_start, new.lunch_end) +
+    public.calc_shift_hours(new.dinner_start, new.dinner_end);
+  new.updated_at := now();
+
+  -- Fotografa la paga oraria del dipendente al momento dell'inserimento
+  -- (oppure se non specificata dall'admin)
+  if tg_op = 'INSERT' or new.hourly_rate_snapshot is null or new.hourly_rate_snapshot = 0 then
+    select hourly_rate into emp_rate from public.profiles where id = new.user_id;
+    new.hourly_rate_snapshot := coalesce(emp_rate, 0);
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_before_shift_write on public.shifts;
+create trigger trg_before_shift_write
+before insert or update on public.shifts
+for each row execute function public.before_shift_write();
+
+-- Funzione RPC per riscattare un codice invito dopo la registrazione
+create or replace function public.redeem_invite(invite_code text)
+returns jsonb
+language plpgsql
+security definer
+as $$
+declare
+  inv record;
+  u_email text;
+begin
+  if auth.uid() is null then
+    raise exception 'Devi essere autenticato';
+  end if;
+
+  select * into inv from public.invites
+  where upper(code) = upper(trim(invite_code)) and used = false
+  for update;
+
+  if not found then
+    raise exception 'Codice invito non valido o già utilizzato';
+  end if;
+
+  select email into u_email from auth.users where id = auth.uid();
+
+  insert into public.profiles (id, full_name, email, role, department, hourly_rate, is_active)
+  values (auth.uid(), inv.full_name, coalesce(u_email, ''), 'employee', inv.department, inv.hourly_rate, true)
+  on conflict (id) do update set
+    full_name = excluded.full_name,
+    department = excluded.department,
+    hourly_rate = excluded.hourly_rate,
+    is_active = true;
+
+  update public.invites
+  set used = true, used_by = auth.uid()
+  where code = inv.code;
+
+  return jsonb_build_object('ok', true, 'full_name', inv.full_name);
+end;
+$$;
+
+-- ============================================================================
+-- ROW LEVEL SECURITY (RLS) - Sicurezza a livello di database
+-- ============================================================================
+
+alter table public.profiles enable row level security;
+alter table public.invites enable row level security;
+alter table public.shifts enable row level security;
+
+-- PROFILES:
+-- Ognuno legge il proprio profilo; l'admin legge tutti
+drop policy if exists "profiles_select" on public.profiles;
+create policy "profiles_select" on public.profiles
+for select using (id = auth.uid() or public.is_admin());
+
+-- Solo l'admin può creare/modificare profili (paga, ruolo, attivo/archiviato)
+drop policy if exists "profiles_admin_all" on public.profiles;
+create policy "profiles_admin_all" on public.profiles
+for all using (public.is_admin()) with check (public.is_admin());
+
+-- INVITES:
+-- Solo l'admin gestisce gli inviti
+drop policy if exists "invites_admin_all" on public.invites;
+create policy "invites_admin_all" on public.invites
+for all using (public.is_admin()) with check (public.is_admin());
+
+-- SHIFTS:
+-- Dipendente attivo legge i propri turni; Admin legge tutti
+drop policy if exists "shifts_select" on public.shifts;
+create policy "shifts_select" on public.shifts
+for select using (
+  (user_id = auth.uid() and public.is_active_user())
+  or public.is_admin()
+);
+
+-- Dipendente attivo può inserire SOLO i propri turni di oggi o di ieri (finestra 24h)
+-- Nota: usa timezone 'Europe/Rome' lato server (impossibile da aggirare dal telefono)
+drop policy if exists "shifts_employee_insert" on public.shifts;
+create policy "shifts_employee_insert" on public.shifts
+for insert with check (
+  user_id = auth.uid()
+  and public.is_active_user()
+  and work_date >= ((now() at time zone 'Europe/Rome')::date - 1)
+  and work_date <= ((now() at time zone 'Europe/Rome')::date)
+);
+
+-- Dipendente attivo può modificare SOLO i propri turni di oggi o di ieri
+drop policy if exists "shifts_employee_update" on public.shifts;
+create policy "shifts_employee_update" on public.shifts
+for update using (
+  user_id = auth.uid()
+  and public.is_active_user()
+  and work_date >= ((now() at time zone 'Europe/Rome')::date - 1)
+  and work_date <= ((now() at time zone 'Europe/Rome')::date)
+) with check (
+  user_id = auth.uid()
+  and public.is_active_user()
+  and work_date >= ((now() at time zone 'Europe/Rome')::date - 1)
+  and work_date <= ((now() at time zone 'Europe/Rome')::date)
+);
+
+-- Dipendente attivo può eliminare SOLO i propri turni di oggi o di ieri
+drop policy if exists "shifts_employee_delete" on public.shifts;
+create policy "shifts_employee_delete" on public.shifts
+for delete using (
+  user_id = auth.uid()
+  and public.is_active_user()
+  and work_date >= ((now() at time zone 'Europe/Rome')::date - 1)
+  and work_date <= ((now() at time zone 'Europe/Rome')::date)
+);
+
+-- Admin può inserire, modificare e cancellare qualsiasi turno (anche bloccato)
+drop policy if exists "shifts_admin_all" on public.shifts;
+create policy "shifts_admin_all" on public.shifts
+for all using (public.is_admin()) with check (public.is_admin());

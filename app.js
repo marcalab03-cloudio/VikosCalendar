@@ -1,0 +1,855 @@
+// ============================================================================
+// VIKOS TURNI - Logica Applicazione (Dipendente + Capo Admin)
+// ============================================================================
+
+const db = window.createDataService();
+const TU = window.TimeUtils;
+
+const state = {
+  user: null,
+  empYear: new Date().getFullYear(),
+  empMonth: new Date().getMonth(),
+  admYear: new Date().getFullYear(),
+  admMonth: new Date().getMonth(),
+  admEmployees: [],
+  admMonthShifts: [],
+  // Stato modali
+  shiftTarget: null, // { userId, workDate, rate, isAdminOverride, existingShift }
+  detailEmp: null,
+  editEmpId: null
+};
+
+// --- Utilità DOM ---
+const $ = (id) => document.getElementById(id);
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function showToast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => t.classList.add('hidden'), 2800);
+}
+
+function deptBadge(dept) {
+  const map = {
+    sala: '<span class="badge badge-sala">🍽️ Sala</span>',
+    cucina: '<span class="badge badge-cucina">👨‍🍳 Cucina</span>',
+    altro: '<span class="badge badge-altro">Altro</span>'
+  };
+  return map[dept] || map.altro;
+}
+
+function formatMonthTitle(year, monthIndex) {
+  const d = new Date(year, monthIndex, 1);
+  return d.toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+}
+
+function formatDayLabel(dateISO) {
+  const [y, m, d] = dateISO.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short' });
+}
+
+function openModal(id) {
+  $(id).classList.remove('hidden');
+}
+
+function closeModal(id) {
+  $(id).classList.add('hidden');
+}
+
+// --- Popolamento tendine orari (step 15 min) ---
+function buildTimeOptions(startH, endH) {
+  const options = [];
+  let mins = startH * 60;
+  const endMins = (endH < startH ? endH + 24 : endH) * 60;
+  while (mins <= endMins) {
+    const h = Math.floor((mins % 1440) / 60);
+    const m = mins % 60;
+    const val = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    options.push(val);
+    mins += 15;
+  }
+  return options;
+}
+
+function populateTimeSelects() {
+  const lunchOpts = buildTimeOptions(10, 17);
+  const dinnerOpts = buildTimeOptions(17, 3);
+  const renderOpts = (arr) => arr.map((t) => `<option value="${t}">${t}</option>`).join('');
+
+  $('lunch-start').innerHTML = renderOpts(lunchOpts);
+  $('lunch-end').innerHTML = renderOpts(lunchOpts);
+  $('dinner-start').innerHTML = renderOpts(dinnerOpts);
+  $('dinner-end').innerHTML = renderOpts(dinnerOpts);
+}
+
+// ============================================================================
+// AUTENTICAZIONE
+// ============================================================================
+async function initApp() {
+  populateTimeSelects();
+  bindEvents();
+
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  if (db.isDemo) {
+    $('demo-banner').classList.remove('hidden');
+    $('demo-quick-login').classList.remove('hidden');
+  }
+
+  const user = await db.getCurrentUser();
+  if (user) {
+    enterApp(user);
+  } else {
+    showAuthView();
+  }
+}
+
+function showAuthView() {
+  state.user = null;
+  $('app-view').classList.add('hidden');
+  $('auth-view').classList.remove('hidden');
+}
+
+async function enterApp(user) {
+  state.user = user;
+  $('auth-view').classList.add('hidden');
+  $('app-view').classList.remove('hidden');
+
+  const roleText = user.role === 'admin' ? 'Capo / Admin' : `${user.department.toUpperCase()}`;
+  $('user-badge').textContent = `${user.full_name} • ${roleText}`;
+
+  if (user.role === 'admin') {
+    $('employee-view').classList.add('hidden');
+    $('admin-view').classList.remove('hidden');
+    await renderAdminSummary();
+  } else {
+    $('admin-view').classList.add('hidden');
+    $('employee-view').classList.remove('hidden');
+    await renderEmployeeMonth();
+  }
+}
+
+// ============================================================================
+// VISTA DIPENDENTE
+// ============================================================================
+async function renderEmployeeMonth() {
+  $('emp-month-label').textContent = formatMonthTitle(state.empYear, state.empMonth);
+  $('emp-kpi-rate').textContent = `${Number(state.user.hourly_rate || 0).toLocaleString('it-IT', { minimumFractionDigits: 2 })} €/h`;
+
+  const shifts = await db.getUserShifts(state.user.id, state.empYear, state.empMonth);
+  const shiftMap = new Map(shifts.map((s) => [s.work_date, s]));
+
+  let totalHours = 0;
+  let totalEarn = 0;
+  for (const s of shifts) {
+    const h = Number(s.total_hours || 0);
+    const rate = Number(s.hourly_rate_snapshot || state.user.hourly_rate || 0);
+    totalHours += h;
+    totalEarn += h * rate;
+  }
+
+  $('emp-kpi-hours').textContent = `${totalHours.toFixed(2)} h`;
+  $('emp-kpi-earn').textContent = TU.formatEur(totalEarn);
+
+  // Costruisci elenco giorni (in ordine inverso: i più recenti in alto!)
+  const { lastDay } = TU.getMonthRange(state.empYear, state.empMonth);
+  const todayISO = TU.todayISO();
+  const listEl = $('emp-days-list');
+  listEl.innerHTML = '';
+
+  const daysToShow = [];
+  for (let d = lastDay; d >= 1; d--) {
+    const iso = `${state.empYear}-${String(state.empMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    if (iso > todayISO) continue; // non mostrare giorni futuri
+    daysToShow.push(iso);
+  }
+
+  if (daysToShow.length === 0) {
+    listEl.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun giorno disponibile in questo mese.</p>';
+    return;
+  }
+
+  for (const iso of daysToShow) {
+    const shift = shiftMap.get(iso);
+    const editable = TU.isEditableByEmployee(iso);
+    const row = document.createElement('div');
+    row.className = `day-row ${editable ? 'editable' : 'locked'} ${shift ? 'has-shift' : ''}`;
+
+    const badge = editable
+      ? '<span class="badge badge-open">Modificabile (24h)</span>'
+      : '<span class="badge badge-lock">🔒 Bloccato</span>';
+
+    let shiftDesc = '<span class="muted">Nessun turno inserito</span>';
+    let rightHtml = '<div class="day-hours muted">—</div>';
+
+    if (shift) {
+      const parts = [];
+      if (shift.lunch_start && shift.lunch_end) {
+        parts.push(`☀️ Pranzo ${TU.formatTimeShort(shift.lunch_start)}–${TU.formatTimeShort(shift.lunch_end)}`);
+      }
+      if (shift.dinner_start && shift.dinner_end) {
+        parts.push(`🌙 Cena ${TU.formatTimeShort(shift.dinner_start)}–${TU.formatTimeShort(shift.dinner_end)}`);
+      }
+      if (shift.notes) {
+        parts.push(`📝 ${escapeHtml(shift.notes)}`);
+      }
+      shiftDesc = parts.join(' &nbsp;•&nbsp; ');
+
+      const h = Number(shift.total_hours || 0);
+      const rate = Number(shift.hourly_rate_snapshot || state.user.hourly_rate || 0);
+      rightHtml = `
+        <div class="day-hours">${h.toFixed(2)} h</div>
+        <div class="day-earn">${TU.formatEur(h * rate)}</div>
+      `;
+    }
+
+    row.innerHTML = `
+      <div class="day-main">
+        <div class="day-title">${formatDayLabel(iso)} ${badge}</div>
+        <div class="day-shifts-text">${shiftDesc}</div>
+      </div>
+      <div class="day-right">${rightHtml}</div>
+    `;
+
+    if (editable) {
+      row.addEventListener('click', () => {
+        openShiftModal({
+          userId: state.user.id,
+          empName: state.user.full_name,
+          workDate: iso,
+          rate: Number(shift?.hourly_rate_snapshot || state.user.hourly_rate || 0),
+          isAdminOverride: false,
+          existingShift: shift || null
+        });
+      });
+    } else if (shift) {
+      row.addEventListener('click', () => {
+        showToast('Turno bloccato (oltre 24h). Chiedi al capo se serve una correzione.');
+      });
+    }
+
+    listEl.appendChild(row);
+  }
+}
+
+// ============================================================================
+// VISTA CAPO (ADMIN)
+// ============================================================================
+async function renderAdminSummary() {
+  $('adm-month-label').textContent = formatMonthTitle(state.admYear, state.admMonth);
+
+  const [employees, shifts] = await Promise.all([
+    db.getAllEmployees(),
+    db.getMonthShiftsAll(state.admYear, state.admMonth)
+  ]);
+
+  state.admEmployees = employees;
+  state.admMonthShifts = shifts;
+
+  const deptFilter = $('adm-dept-filter').value;
+  const shiftsByUser = new Map();
+  for (const s of shifts) {
+    if (!shiftsByUser.has(s.user_id)) shiftsByUser.set(s.user_id, []);
+    shiftsByUser.get(s.user_id).push(s);
+  }
+
+  let teamHours = 0;
+  let teamEuro = 0;
+  let activeWithShifts = 0;
+
+  const listEl = $('adm-summary-list');
+  listEl.innerHTML = '';
+
+  const filtered = employees.filter((emp) => {
+    if (deptFilter !== 'all' && emp.department !== deptFilter) return false;
+    const empShifts = shiftsByUser.get(emp.id) || [];
+    // Mostra sempre i dipendenti attivi; mostra gli archiviati solo se hanno ore in quel mese
+    return emp.is_active || empShifts.length > 0;
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun dipendente in questo reparto.</p>';
+  }
+
+  for (const emp of filtered) {
+    const empShifts = shiftsByUser.get(emp.id) || [];
+    let empHours = 0;
+    let empEuro = 0;
+    for (const s of empShifts) {
+      const h = Number(s.total_hours || 0);
+      const r = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+      empHours += h;
+      empEuro += h * r;
+    }
+
+    teamHours += empHours;
+    teamEuro += empEuro;
+    if (empShifts.length > 0) activeWithShifts++;
+
+    const row = document.createElement('div');
+    row.className = 'summary-row';
+    row.innerHTML = `
+      <div>
+        <div class="summary-name">
+          ${escapeHtml(emp.full_name)}
+          ${deptBadge(emp.department)}
+          ${emp.is_active ? '' : '<span class="badge badge-archived">Archiviato</span>'}
+        </div>
+        <div class="summary-meta">
+          Paga attuale: <strong>${TU.formatEur(emp.hourly_rate)}/h</strong> • ${empShifts.length} giorni lavorati
+        </div>
+      </div>
+      <div class="summary-amounts">
+        <div class="summary-total-eur">${TU.formatEur(empEuro)}</div>
+        <div class="summary-total-h">${empHours.toFixed(2)} ore</div>
+      </div>
+    `;
+
+    row.addEventListener('click', () => openEmployeeDetailModal(emp));
+    listEl.appendChild(row);
+  }
+
+  $('adm-kpi-hours').textContent = `${teamHours.toFixed(2)} h`;
+  $('adm-kpi-total').textContent = TU.formatEur(teamEuro);
+  $('adm-kpi-active').textContent = String(activeWithShifts);
+}
+
+async function openEmployeeDetailModal(emp) {
+  state.detailEmp = emp;
+  $('detail-emp-name').textContent = emp.full_name;
+  $('detail-emp-sub').textContent = `${formatMonthTitle(state.admYear, state.admMonth)} • Paga attuale: ${TU.formatEur(emp.hourly_rate)}/h`;
+
+  const { start, end } = TU.getMonthRange(state.admYear, state.admMonth);
+  const dateInput = $('admin-add-shift-date');
+  dateInput.min = start;
+  dateInput.max = end;
+  dateInput.value = TU.todayISO() >= start && TU.todayISO() <= end ? TU.todayISO() : start;
+
+  await refreshEmployeeDetailList();
+  openModal('emp-detail-modal');
+}
+
+async function refreshEmployeeDetailList() {
+  const emp = state.detailEmp;
+  if (!emp) return;
+
+  const shifts = await db.getUserShifts(emp.id, state.admYear, state.admMonth);
+  let totH = 0;
+  let totEur = 0;
+
+  const listEl = $('detail-shifts-list');
+  listEl.innerHTML = '';
+
+  if (shifts.length === 0) {
+    listEl.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun turno registrato in questo mese.</p>';
+  }
+
+  for (const s of shifts) {
+    const h = Number(s.total_hours || 0);
+    const rate = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+    totH += h;
+    totEur += h * rate;
+
+    const parts = [];
+    if (s.lunch_start && s.lunch_end) parts.push(`☀️ ${TU.formatTimeShort(s.lunch_start)}–${TU.formatTimeShort(s.lunch_end)}`);
+    if (s.dinner_start && s.dinner_end) parts.push(`🌙 ${TU.formatTimeShort(s.dinner_start)}–${TU.formatTimeShort(s.dinner_end)}`);
+    if (s.notes) parts.push(`📝 ${escapeHtml(s.notes)}`);
+
+    const row = document.createElement('div');
+    row.className = 'day-row editable has-shift';
+    row.innerHTML = `
+      <div class="day-main">
+        <div class="day-title">${formatDayLabel(s.work_date)} <span class="badge badge-open">Modifica Admin</span></div>
+        <div class="day-shifts-text">${parts.join(' • ')} (${TU.formatEur(rate)}/h)</div>
+      </div>
+      <div class="day-right">
+        <div class="day-hours">${h.toFixed(2)} h</div>
+        <div class="day-earn">${TU.formatEur(h * rate)}</div>
+      </div>
+    `;
+    row.addEventListener('click', () => {
+      openShiftModal({
+        userId: emp.id,
+        empName: emp.full_name,
+        workDate: s.work_date,
+        rate,
+        isAdminOverride: true,
+        existingShift: s
+      });
+    });
+    listEl.appendChild(row);
+  }
+
+  $('detail-emp-totals').textContent = `Totale: ${totH.toFixed(2)} ore — ${TU.formatEur(totEur)}`;
+}
+
+async function renderAdminEmployees() {
+  const [employees, invites] = await Promise.all([
+    db.getAllEmployees(),
+    db.getPendingInvites()
+  ]);
+
+  // Inviti pendenti
+  const invCard = $('pending-invites-card');
+  const invList = $('pending-invites-list');
+  if (invites.length > 0) {
+    invCard.classList.remove('hidden');
+    invList.innerHTML = '';
+    for (const inv of invites) {
+      const row = document.createElement('div');
+      row.className = 'emp-row';
+      row.innerHTML = `
+        <div>
+          <strong>${escapeHtml(inv.full_name)}</strong> ${deptBadge(inv.department)}
+          <div class="muted small-text">Paga: ${TU.formatEur(inv.hourly_rate)}/h • Codice: <code><strong>${escapeHtml(inv.code)}</strong></code></div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary btn-sm" data-copy-code="${escapeHtml(inv.code)}">Copia codice</button>
+          <button type="button" class="btn btn-danger btn-sm" data-del-invite="${escapeHtml(inv.code)}">Revoca</button>
+        </div>
+      `;
+      invList.appendChild(row);
+    }
+  } else {
+    invCard.classList.add('hidden');
+  }
+
+  // Dipendenti registrati
+  const showArchived = $('show-archived').checked;
+  const listEl = $('adm-employees-list');
+  listEl.innerHTML = '';
+
+  const visible = employees.filter((e) => showArchived || e.is_active);
+  if (visible.length === 0) {
+    listEl.innerHTML = '<p class="muted" style="text-align:center;padding:14px;">Nessun dipendente registrato.</p>';
+    return;
+  }
+
+  for (const emp of visible) {
+    const row = document.createElement('div');
+    row.className = 'emp-row';
+    row.innerHTML = `
+      <div>
+        <div class="summary-name">
+          ${escapeHtml(emp.full_name)}
+          ${deptBadge(emp.department)}
+          ${emp.is_active ? '' : '<span class="badge badge-archived">Archiviato</span>'}
+        </div>
+        <div class="muted small-text">${escapeHtml(emp.email)} • Paga oraria: <strong>${TU.formatEur(emp.hourly_rate)}/h</strong></div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-secondary btn-sm" data-edit-emp="${emp.id}">Modifica paga</button>
+        <button type="button" class="btn ${emp.is_active ? 'btn-danger' : 'btn-primary'} btn-sm" data-toggle-emp="${emp.id}" data-next-active="${!emp.is_active}">
+          ${emp.is_active ? 'Archivia' : 'Riattiva'}
+        </button>
+      </div>
+    `;
+    listEl.appendChild(row);
+  }
+}
+
+// ============================================================================
+// MODALE TURNO (Condivisa tra Dipendente e Capo)
+// ============================================================================
+function openShiftModal(target) {
+  state.shiftTarget = target;
+  const s = target.existingShift;
+
+  $('shift-modal-title').textContent = `Turno del ${formatDayLabel(target.workDate)}`;
+  $('shift-modal-subtitle').textContent = target.isAdminOverride
+    ? `Dipendente: ${target.empName} (Modifica Admin)`
+    : 'Inserisci gli orari di Pranzo e/o Cena';
+  $('shift-error').classList.add('hidden');
+
+  const hasLunch = Boolean(s && s.lunch_start && s.lunch_end);
+  const hasDinner = Boolean(s && s.dinner_start && s.dinner_end);
+
+  $('chk-lunch').checked = hasLunch;
+  $('lunch-times').classList.toggle('hidden', !hasLunch);
+  $('lunch-start').value = hasLunch ? TU.formatTimeShort(s.lunch_start) : '11:30';
+  $('lunch-end').value = hasLunch ? TU.formatTimeShort(s.lunch_end) : '15:00';
+
+  $('chk-dinner').checked = hasDinner;
+  $('dinner-times').classList.toggle('hidden', !hasDinner);
+  $('dinner-start').value = hasDinner ? TU.formatTimeShort(s.dinner_start) : '18:30';
+  $('dinner-end').value = hasDinner ? TU.formatTimeShort(s.dinner_end) : '23:30';
+
+  $('shift-notes').value = s?.notes || '';
+  $('btn-delete-shift').classList.toggle('hidden', !s);
+
+  updateShiftPreview();
+  openModal('shift-modal');
+}
+
+function updateShiftPreview() {
+  if (!state.shiftTarget) return;
+  const lunchH = $('chk-lunch').checked
+    ? TU.calcIntervalHours($('lunch-start').value, $('lunch-end').value)
+    : 0;
+  const dinnerH = $('chk-dinner').checked
+    ? TU.calcIntervalHours($('dinner-start').value, $('dinner-end').value)
+    : 0;
+  const totalH = Math.round((lunchH + dinnerH) * 100) / 100;
+  const earn = totalH * Number(state.shiftTarget.rate || 0);
+  $('shift-preview').innerHTML = `Totale turno: <strong>${totalH.toFixed(2)} ore</strong> — <strong>${TU.formatEur(earn)}</strong>`;
+}
+
+// ============================================================================
+// EVENT LISTENERS
+// ============================================================================
+function bindEvents() {
+  // Tab Login / Registrati
+  $('tab-login').addEventListener('click', () => {
+    $('tab-login').classList.add('active');
+    $('tab-register').classList.remove('active');
+    $('login-form').classList.remove('hidden');
+    $('register-form').classList.add('hidden');
+  });
+
+  $('tab-register').addEventListener('click', () => {
+    $('tab-register').classList.add('active');
+    $('tab-login').classList.remove('active');
+    $('register-form').classList.remove('hidden');
+    $('login-form').classList.add('hidden');
+  });
+
+  // Login submit
+  $('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('login-error');
+    errEl.classList.add('hidden');
+    try {
+      const user = await db.login($('login-email').value, $('login-password').value);
+      await enterApp(user);
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
+  });
+
+  // Registrazione con codice invito
+  $('register-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('register-error');
+    const okEl = $('register-success');
+    errEl.classList.add('hidden');
+    okEl.classList.add('hidden');
+    try {
+      const user = await db.registerWithInvite(
+        $('reg-code').value,
+        $('reg-email').value,
+        $('reg-password').value
+      );
+      showToast(`Benvenuto ${user.full_name}!`);
+      await enterApp(user);
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
+  });
+
+  // Accesso rapido Demo
+  document.querySelectorAll('[data-demo-email]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const email = btn.getAttribute('data-demo-email');
+      const user = await db.login(email, 'demo123');
+      await enterApp(user);
+    });
+  });
+
+  $('btn-reset-demo').addEventListener('click', () => {
+    if (confirm('Ripristinare i dati di prova iniziali?')) {
+      db.resetDemo();
+      location.reload();
+    }
+  });
+
+  // Logout
+  $('btn-logout').addEventListener('click', async () => {
+    await db.logout();
+    showAuthView();
+  });
+
+  // Dipendente: mese prec/succ + bottoni rapidi oggi/ieri
+  $('emp-prev-month').addEventListener('click', () => {
+    state.empMonth--;
+    if (state.empMonth < 0) { state.empMonth = 11; state.empYear--; }
+    renderEmployeeMonth();
+  });
+
+  $('emp-next-month').addEventListener('click', () => {
+    state.empMonth++;
+    if (state.empMonth > 11) { state.empMonth = 0; state.empYear++; }
+    renderEmployeeMonth();
+  });
+
+  const openQuickDate = async (dateISO) => {
+    const [y, m] = dateISO.split('-').map(Number);
+    state.empYear = y;
+    state.empMonth = m - 1;
+    const shifts = await db.getUserShifts(state.user.id, state.empYear, state.empMonth);
+    const existing = shifts.find((s) => s.work_date === dateISO) || null;
+    openShiftModal({
+      userId: state.user.id,
+      empName: state.user.full_name,
+      workDate: dateISO,
+      rate: Number(existing?.hourly_rate_snapshot || state.user.hourly_rate || 0),
+      isAdminOverride: false,
+      existingShift: existing
+    });
+  };
+
+  $('btn-add-today').addEventListener('click', () => openQuickDate(TU.todayISO()));
+  $('btn-add-yesterday').addEventListener('click', () => openQuickDate(TU.yesterdayISO()));
+
+  // Modale Turno: toggle Pranzo/Cena e anteprima live
+  $('chk-lunch').addEventListener('change', () => {
+    $('lunch-times').classList.toggle('hidden', !$('chk-lunch').checked);
+    updateShiftPreview();
+  });
+  $('chk-dinner').addEventListener('change', () => {
+    $('dinner-times').classList.toggle('hidden', !$('chk-dinner').checked);
+    updateShiftPreview();
+  });
+  ['lunch-start', 'lunch-end', 'dinner-start', 'dinner-end'].forEach((id) => {
+    $(id).addEventListener('change', updateShiftPreview);
+  });
+
+  // Salva turno
+  $('shift-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('shift-error');
+    errEl.classList.add('hidden');
+
+    const lunchOn = $('chk-lunch').checked;
+    const dinnerOn = $('chk-dinner').checked;
+    if (!lunchOn && !dinnerOn) {
+      errEl.textContent = 'Seleziona almeno un turno (Pranzo o Cena), oppure clicca Elimina.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    const lunchStart = lunchOn ? $('lunch-start').value : null;
+    const lunchEnd = lunchOn ? $('lunch-end').value : null;
+    const dinnerStart = dinnerOn ? $('dinner-start').value : null;
+    const dinnerEnd = dinnerOn ? $('dinner-end').value : null;
+
+    if (lunchOn && TU.calcIntervalHours(lunchStart, lunchEnd) <= 0) {
+      errEl.textContent = 'L\'orario di fine Pranzo deve essere dopo l\'inizio.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    if (dinnerOn && TU.calcIntervalHours(dinnerStart, dinnerEnd) <= 0) {
+      errEl.textContent = 'L\'orario di fine Cena deve essere diverso dall\'inizio.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    try {
+      await db.upsertShift({
+        userId: state.shiftTarget.userId,
+        workDate: state.shiftTarget.workDate,
+        lunchStart,
+        lunchEnd,
+        dinnerStart,
+        dinnerEnd,
+        notes: $('shift-notes').value.trim(),
+        isAdminOverride: state.shiftTarget.isAdminOverride
+      });
+      closeModal('shift-modal');
+      showToast('Turno salvato!');
+      if (state.user.role === 'admin') {
+        await renderAdminSummary();
+        await refreshEmployeeDetailList();
+      } else {
+        await renderEmployeeMonth();
+      }
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
+  });
+
+  // Elimina turno
+  $('btn-delete-shift').addEventListener('click', async () => {
+    if (!confirm('Vuoi eliminare questo turno?')) return;
+    try {
+      await db.deleteShift({
+        userId: state.shiftTarget.userId,
+        workDate: state.shiftTarget.workDate,
+        isAdminOverride: state.shiftTarget.isAdminOverride
+      });
+      closeModal('shift-modal');
+      showToast('Turno eliminato.');
+      if (state.user.role === 'admin') {
+        await renderAdminSummary();
+        await refreshEmployeeDetailList();
+      } else {
+        await renderEmployeeMonth();
+      }
+    } catch (err) {
+      $('shift-error').textContent = err.message;
+      $('shift-error').classList.remove('hidden');
+    }
+  });
+
+  // Admin: navigazione tab
+  $('nav-summary').addEventListener('click', async () => {
+    $('nav-summary').classList.add('active');
+    $('nav-employees').classList.remove('active');
+    $('admin-summary-tab').classList.remove('hidden');
+    $('admin-employees-tab').classList.add('hidden');
+    await renderAdminSummary();
+  });
+
+  $('nav-employees').addEventListener('click', async () => {
+    $('nav-employees').classList.add('active');
+    $('nav-summary').classList.remove('active');
+    $('admin-employees-tab').classList.remove('hidden');
+    $('admin-summary-tab').classList.add('hidden');
+    await renderAdminEmployees();
+  });
+
+  // Admin: mese prec/succ e filtro reparto
+  $('adm-prev-month').addEventListener('click', () => {
+    state.admMonth--;
+    if (state.admMonth < 0) { state.admMonth = 11; state.admYear--; }
+    renderAdminSummary();
+  });
+  $('adm-next-month').addEventListener('click', () => {
+    state.admMonth++;
+    if (state.admMonth > 11) { state.admMonth = 0; state.admYear++; }
+    renderAdminSummary();
+  });
+  $('adm-dept-filter').addEventListener('change', renderAdminSummary);
+
+  // Admin: aggiungi/modifica turno per data scelta nel dettaglio dipendente
+  $('btn-admin-add-shift').addEventListener('click', async () => {
+    const emp = state.detailEmp;
+    const workDate = $('admin-add-shift-date').value;
+    if (!emp || !workDate) return;
+    const shifts = await db.getUserShifts(emp.id, state.admYear, state.admMonth);
+    const existing = shifts.find((s) => s.work_date === workDate) || null;
+    openShiftModal({
+      userId: emp.id,
+      empName: emp.full_name,
+      workDate,
+      rate: Number(existing?.hourly_rate_snapshot || emp.hourly_rate || 0),
+      isAdminOverride: true,
+      existingShift: existing
+    });
+  });
+
+  // Admin: crea codice invito
+  $('invite-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      const inv = await db.createInvite({
+        fullName: $('inv-name').value,
+        department: $('inv-dept').value,
+        hourlyRate: $('inv-rate').value
+      });
+      $('invite-form').reset();
+      const box = $('invite-result');
+      box.classList.remove('hidden');
+      box.innerHTML = `
+        <div>
+          <strong>Invito pronto per ${escapeHtml(inv.full_name)}!</strong><br/>
+          <span class="small-text">Dai questo codice al dipendente per registrarsi su "Nuovo dipendente":</span>
+        </div>
+        <div class="invite-code-pill">${escapeHtml(inv.code)}</div>
+      `;
+      await renderAdminEmployees();
+    } catch (err) {
+      showToast('Errore: ' + err.message);
+    }
+  });
+
+  // Admin: delega click su lista inviti e dipendenti
+  $('pending-invites-list').addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('[data-copy-code]');
+    if (copyBtn) {
+      const code = copyBtn.getAttribute('data-copy-code');
+      navigator.clipboard?.writeText(code).catch(() => {});
+      showToast(`Codice ${code} copiato!`);
+      return;
+    }
+    const delBtn = e.target.closest('[data-del-invite]');
+    if (delBtn) {
+      await db.deleteInvite(delBtn.getAttribute('data-del-invite'));
+      showToast('Invito revocato.');
+      await renderAdminEmployees();
+    }
+  });
+
+  $('show-archived').addEventListener('change', renderAdminEmployees);
+
+  $('adm-employees-list').addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-edit-emp]');
+    if (editBtn) {
+      const id = editBtn.getAttribute('data-edit-emp');
+      const all = await db.getAllEmployees();
+      const emp = all.find((x) => x.id === id);
+      if (!emp) return;
+      state.editEmpId = id;
+      $('edit-emp-name').value = emp.full_name;
+      $('edit-emp-dept').value = emp.department;
+      $('edit-emp-rate').value = emp.hourly_rate;
+      openModal('edit-emp-modal');
+      return;
+    }
+    const toggleBtn = e.target.closest('[data-toggle-emp]');
+    if (toggleBtn) {
+      const id = toggleBtn.getAttribute('data-toggle-emp');
+      const nextActive = toggleBtn.getAttribute('data-next-active') === 'true';
+      const msg = nextActive
+        ? 'Riattivare questo dipendente? Potrà di nuovo accedere.'
+        : 'Archiviare questo dipendente? Non potrà più accedere, ma lo storico ore resterà salvato.';
+      if (!confirm(msg)) return;
+      await db.setEmployeeActive(id, nextActive);
+      showToast(nextActive ? 'Dipendente riattivato.' : 'Dipendente archiviato.');
+      await renderAdminEmployees();
+    }
+  });
+
+  // Salva modifica dipendente
+  $('edit-emp-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await db.updateEmployee(state.editEmpId, {
+        fullName: $('edit-emp-name').value,
+        department: $('edit-emp-dept').value,
+        hourlyRate: $('edit-emp-rate').value
+      });
+      closeModal('edit-emp-modal');
+      showToast('Dipendente aggiornato!');
+      await renderAdminEmployees();
+      await renderAdminSummary();
+    } catch (err) {
+      showToast('Errore: ' + err.message);
+    }
+  });
+
+  // Chiusura modali (bottone X, Annulla o click sullo sfondo)
+  document.querySelectorAll('[data-close-modal]').forEach((btn) => {
+    btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
+  });
+  document.querySelectorAll('.modal-backdrop').forEach((bg) => {
+    bg.addEventListener('click', () => bg.closest('.modal').classList.add('hidden'));
+  });
+}
+
+// Avvio
+document.addEventListener('DOMContentLoaded', initApp);
