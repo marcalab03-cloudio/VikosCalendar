@@ -939,38 +939,6 @@ function bindEvents() {
   $('btn-add-today').addEventListener('click', () => openQuickDate(TU.todayISO()));
   $('btn-add-yesterday').addEventListener('click', () => openQuickDate(TU.yesterdayISO()));
 
-  // ⚡ Ripeti ultimo turno su Oggi
-  $('btn-repeat-last').addEventListener('click', async () => {
-    const last = await db.getLastUserShift(state.user.id);
-    if (!last) {
-      showToast('Non hai ancora nessun turno precedente da ripetere.');
-      return;
-    }
-    const todayISO = TU.todayISO();
-    const [y, m] = todayISO.split('-').map(Number);
-    state.empYear = y;
-    state.empMonth = m - 1;
-    const shifts = await db.getUserShifts(state.user.id, state.empYear, state.empMonth);
-    const existingToday = shifts.find((s) => s.work_date === todayISO);
-
-    openShiftModal({
-      userId: state.user.id,
-      empName: state.user.full_name,
-      workDate: todayISO,
-      rate: Number(existingToday?.hourly_rate_snapshot || state.user.hourly_rate || 0),
-      isAdminOverride: false,
-      isTemplateOnly: !existingToday,
-      existingShift: {
-        lunch_start: last.lunch_start,
-        lunch_end: last.lunch_end,
-        dinner_start: last.dinner_start,
-        dinner_end: last.dinner_end,
-        notes: ''
-      }
-    });
-    showToast('Orari dell\'ultimo turno precompilati! Controlla e salva.');
-  });
-
   // Modale Turno: toggle Pranzo/Cena e anteprima live
   $('chk-lunch').addEventListener('change', () => {
     $('lunch-times').classList.toggle('hidden', !$('chk-lunch').checked);
