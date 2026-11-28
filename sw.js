@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vikos-turni-v2';
+const CACHE_NAME = 'vikos-turni-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,10 @@ const ASSETS = [
   './data-service.js',
   './app.js',
   './manifest.json',
-  './icon.svg'
+  './icon.svg',
+  './icon-192.png',
+  './icon-512.png',
+  './apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

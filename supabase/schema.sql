@@ -38,14 +38,30 @@ create table if not exists public.shifts (
   total_hours numeric(5,2) not null default 0.00,
   hourly_rate_snapshot numeric(8,2) not null default 0.00,
   notes text default '',
+  updated_by_admin boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique(user_id, work_date)
 );
 
+-- 4. TABELLA PAGAMENTI MENSILI (Stato Pagato, Acconti, Bonus/Extra)
+create table if not exists public.monthly_payments (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  year_month text not null check (year_month ~ '^\d{4}-\d{2}$'),
+  is_paid boolean not null default false,
+  paid_at timestamptz,
+  advance_eur numeric(8,2) not null default 0.00 check (advance_eur >= 0),
+  bonus_eur numeric(8,2) not null default 0.00 check (bonus_eur >= 0),
+  payment_notes text default '',
+  updated_at timestamptz not null default now(),
+  unique(user_id, year_month)
+);
+
 -- Indici utili per query mensili veloci
 create index if not exists idx_shifts_work_date on public.shifts(work_date);
 create index if not exists idx_shifts_user_date on public.shifts(user_id, work_date);
+create index if not exists idx_monthly_payments_ym on public.monthly_payments(year_month);
 
 -- ============================================================================
 -- FUNZIONI HELPER & TRIGGER
@@ -97,7 +113,7 @@ begin
 end;
 $$;
 
--- Trigger: calcola automaticamente total_hours, updated_at e fotografa la paga oraria
+-- Trigger: valida gli orari, calcola total_hours, updated_at e fotografa la paga oraria
 create or replace function public.before_shift_write()
 returns trigger
 language plpgsql
@@ -105,14 +121,42 @@ security definer
 as $$
 declare
   emp_rate numeric(8,2);
+  lunch_h numeric(5,2);
+  dinner_h numeric(5,2);
 begin
-  new.total_hours :=
-    public.calc_shift_hours(new.lunch_start, new.lunch_end) +
-    public.calc_shift_hours(new.dinner_start, new.dinner_end);
+  -- Validazione Pranzo (non passa mezzanotte, max 8 ore)
+  if new.lunch_start is not null and new.lunch_end is not null then
+    if new.lunch_end <= new.lunch_start then
+      raise exception 'Orario fine Pranzo deve essere dopo l''inizio';
+    end if;
+    lunch_h := public.calc_shift_hours(new.lunch_start, new.lunch_end);
+    if lunch_h > 8 then
+      raise exception 'Il turno Pranzo non può superare le 8 ore';
+    end if;
+  else
+    lunch_h := 0;
+  end if;
+
+  -- Validazione Cena (può passare mezzanotte, max 10 ore: blocca errori tipo 19:00 -> 18:45)
+  if new.dinner_start is not null and new.dinner_end is not null then
+    dinner_h := public.calc_shift_hours(new.dinner_start, new.dinner_end);
+    if dinner_h <= 0 or dinner_h > 10 then
+      raise exception 'Il turno Cena deve essere compreso tra 15 minuti e 10 ore (controlla inizio/fine)';
+    end if;
+  else
+    dinner_h := 0;
+  end if;
+
+  -- Validazione sovrapposizione Pranzo/Cena
+  if new.lunch_end is not null and new.dinner_start is not null and new.dinner_start < new.lunch_end then
+    raise exception 'Il turno Cena non può iniziare prima della fine del Pranzo';
+  end if;
+
+  new.total_hours := lunch_h + dinner_h;
   new.updated_at := now();
+  new.updated_by_admin := public.is_admin();
 
   -- Fotografa la paga oraria del dipendente al momento dell'inserimento
-  -- (oppure se non specificata dall'admin)
   if tg_op = 'INSERT' or new.hourly_rate_snapshot is null or new.hourly_rate_snapshot = 0 then
     select hourly_rate into emp_rate from public.profiles where id = new.user_id;
     new.hourly_rate_snapshot := coalesce(emp_rate, 0);
@@ -174,6 +218,7 @@ $$;
 alter table public.profiles enable row level security;
 alter table public.invites enable row level security;
 alter table public.shifts enable row level security;
+alter table public.monthly_payments enable row level security;
 
 -- PROFILES:
 -- Ognuno legge il proprio profilo; l'admin legge tutti
@@ -240,4 +285,14 @@ for delete using (
 -- Admin può inserire, modificare e cancellare qualsiasi turno (anche bloccato)
 drop policy if exists "shifts_admin_all" on public.shifts;
 create policy "shifts_admin_all" on public.shifts
+for all using (public.is_admin()) with check (public.is_admin());
+
+-- MONTHLY PAYMENTS:
+-- Il dipendente può leggere lo stato di pagamento del proprio mese; l'admin gestisce tutto
+drop policy if exists "payments_select" on public.monthly_payments;
+create policy "payments_select" on public.monthly_payments
+for select using (user_id = auth.uid() or public.is_admin());
+
+drop policy if exists "payments_admin_all" on public.monthly_payments;
+create policy "payments_admin_all" on public.monthly_payments
 for all using (public.is_admin()) with check (public.is_admin());

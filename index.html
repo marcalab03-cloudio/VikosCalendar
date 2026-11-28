@@ -4,14 +4,23 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <meta name="theme-color" content="#1e3a5f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Vikos Turni" />
   <title>Vikos Turni — Gestione Ore</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="icon" href="./icon-192.png" type="image/png" />
   <link rel="stylesheet" href="./style.css" />
   <!-- Supabase JS SDK (usato solo quando config.js ha le chiavi Supabase) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
+
+  <!-- Banner Offline -->
+  <div id="offline-banner" class="offline-banner hidden">
+    📡 Sei offline — riconnettiti a internet per salvare o aggiornare i turni.
+  </div>
 
   <!-- Banner Modalità Demo (nascosto automaticamente quando Supabase è configurato) -->
   <div id="demo-banner" class="demo-banner hidden">
@@ -46,7 +55,9 @@
           <input type="password" id="login-password" required placeholder="••••••••" autocomplete="current-password" />
         </label>
         <p id="login-error" class="error-msg hidden"></p>
-        <button type="submit" class="btn btn-primary btn-full">Entra</button>
+        <p id="login-info" class="success-msg hidden"></p>
+        <button type="submit" id="btn-login-submit" class="btn btn-primary btn-full">Entra</button>
+        <button type="button" id="btn-forgot-password" class="link-btn">Password dimenticata?</button>
       </form>
 
       <!-- Form Registrazione con Codice Invito -->
@@ -126,7 +137,10 @@
         </div>
       </section>
 
-      <!-- Azione rapida Oggi / Ieri -->
+      <!-- Stato pagamento del mese (visibile al dipendente se impostato dal capo) -->
+      <div id="emp-payment-banner" class="emp-payment-banner hidden"></div>
+
+      <!-- Azione rapida Oggi / Ieri / Ripeti ultimo turno -->
       <section class="quick-actions-card">
         <div>
           <strong>Inserimento rapido</strong>
@@ -134,6 +148,7 @@
         </div>
         <div class="btn-row">
           <button id="btn-add-today" class="btn btn-primary">+ Turno di Oggi</button>
+          <button id="btn-repeat-last" class="btn btn-accent">⚡ Ripeti ultimo turno</button>
           <button id="btn-add-yesterday" class="btn btn-secondary">Modifica Ieri</button>
         </div>
       </section>
@@ -185,13 +200,14 @@
         <div class="card">
           <div class="card-header">
             <h3>Dettaglio per dipendente</h3>
-            <div class="filter-row">
+            <div class="btn-row">
               <select id="adm-dept-filter" class="select-sm">
                 <option value="all">Tutti i reparti</option>
                 <option value="sala">🍽️ Sala</option>
                 <option value="cucina">👨‍🍳 Cucina</option>
                 <option value="altro">Altro</option>
               </select>
+              <button type="button" id="btn-export-month-csv" class="btn btn-secondary btn-sm">📥 CSV Mese</button>
             </div>
           </div>
           <div id="adm-summary-list" class="summary-list"></div>
@@ -355,13 +371,15 @@
           Totale turno: <strong>0.00 ore</strong> — <strong>0,00 €</strong>
         </div>
 
+        <p id="shift-audit-info" class="muted small-text hidden" style="margin:0;text-align:center;"></p>
+
         <p id="shift-error" class="error-msg hidden"></p>
 
         <div class="modal-actions">
           <button type="button" id="btn-delete-shift" class="btn btn-danger hidden">Elimina</button>
           <div class="spacer"></div>
           <button type="button" class="btn btn-secondary" data-close-modal="shift-modal">Annulla</button>
-          <button type="submit" class="btn btn-primary">Salva turno</button>
+          <button type="submit" id="btn-save-shift" class="btn btn-primary">Salva turno</button>
         </div>
       </form>
     </div>
@@ -384,8 +402,42 @@
       <div class="detail-toolbar">
         <div id="detail-emp-totals" class="detail-totals"></div>
         <div class="btn-row">
+          <button type="button" id="btn-copy-wa" class="btn btn-secondary btn-sm">📋 Copia per WhatsApp</button>
+          <button type="button" id="btn-export-emp-csv" class="btn btn-secondary btn-sm">📥 Scarica CSV</button>
+        </div>
+      </div>
+
+      <!-- Gestione Pagamento Mensile (Acconto / Extra / Segna Pagato) -->
+      <form id="payment-form" class="payment-panel">
+        <div class="payment-panel-title">
+          <strong>💳 Stato pagamento del mese</strong>
+          <label class="checkbox-inline">
+            <input type="checkbox" id="pay-is-paid" /> <strong>Segna come Pagato</strong>
+          </label>
+        </div>
+        <div class="payment-grid">
+          <label class="field">
+            <span>Acconto già dato (€)</span>
+            <input type="number" id="pay-advance" step="0.50" min="0" value="0" />
+          </label>
+          <label class="field">
+            <span>Bonus / Extra (€)</span>
+            <input type="number" id="pay-bonus" step="0.50" min="0" value="0" />
+          </label>
+          <label class="field">
+            <span>Note pagamento</span>
+            <input type="text" id="pay-notes" placeholder="es. Contanti / Bonifico" maxlength="80" />
+          </label>
+          <button type="submit" id="btn-save-payment" class="btn btn-primary btn-sm">Salva stato</button>
+        </div>
+        <div id="pay-net-summary" class="pay-net-summary"></div>
+      </form>
+
+      <div class="detail-toolbar" style="margin-top:12px;">
+        <strong class="small-text">Aggiungi o correggi un giorno:</strong>
+        <div class="btn-row">
           <input type="date" id="admin-add-shift-date" class="input-sm" />
-          <button type="button" id="btn-admin-add-shift" class="btn btn-primary btn-sm">+ Aggiungi/Modifica giorno</button>
+          <button type="button" id="btn-admin-add-shift" class="btn btn-primary btn-sm">+ Apri giorno</button>
         </div>
       </div>
 

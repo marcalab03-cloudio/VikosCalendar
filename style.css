@@ -37,6 +37,16 @@ body {
 .muted { color: var(--muted); }
 .small-text { font-size: 0.85rem; }
 
+/* Offline Banner */
+.offline-banner {
+  background: #b91c1c;
+  color: #fff;
+  text-align: center;
+  padding: 8px 14px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
 /* Demo Banner */
 .demo-banner {
   background: #0f172a;
@@ -230,6 +240,95 @@ body {
 }
 
 .btn:active { transform: scale(0.98); }
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.btn-accent {
+  background: var(--accent);
+  color: #fff;
+}
+.btn-accent:hover { background: #0369a1; }
+
+.link-btn {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 4px;
+  text-align: center;
+}
+.link-btn:hover { text-decoration: underline; }
+
+.emp-payment-banner {
+  background: var(--success-bg);
+  border: 1px solid #86efac;
+  color: #14532d;
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  font-size: 0.92rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.emp-payment-banner.pending {
+  background: var(--warn-bg);
+  border-color: #fcd34d;
+  color: #78350f;
+}
+
+.badge-warn { background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; }
+.badge-paid { background: var(--success-bg); color: var(--success); }
+.badge-unpaid { background: #f1f5f9; color: #475569; }
+
+.payment-panel {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.payment-panel-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.92rem;
+}
+
+.payment-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.4fr auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.pay-net-summary {
+  font-size: 0.88rem;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+@media (max-width: 680px) {
+  .payment-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .payment-grid button {
+    grid-column: span 2;
+  }
+}
 
 .btn-primary {
   background: var(--primary);

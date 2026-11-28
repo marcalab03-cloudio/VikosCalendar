@@ -30,19 +30,55 @@ window.TimeUtils = {
     return workDateISO === this.todayISO() || workDateISO === this.yesterdayISO();
   },
 
-  calcIntervalHours(startStr, endStr) {
+  calcIntervalHours(startStr, endStr, allowMidnightWrap = true) {
     if (!startStr || !endStr) return 0;
     const [sh, sm] = startStr.split(':').map(Number);
     const [eh, em] = endStr.split(':').map(Number);
     let mins = (eh * 60 + em) - (sh * 60 + sm);
-    if (mins < 0) mins += 24 * 60; // turno oltre mezzanotte
+    if (mins < 0) {
+      if (!allowMidnightWrap) return -1;
+      mins += 24 * 60; // turno oltre mezzanotte
+    }
     return Math.round((mins / 60) * 100) / 100;
   },
 
+  validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd }) {
+    if (!lunchStart && !dinnerStart) {
+      return 'Seleziona almeno un turno (Pranzo o Cena), oppure clicca Elimina.';
+    }
+    if (lunchStart && lunchEnd) {
+      const lh = this.calcIntervalHours(lunchStart, lunchEnd, false);
+      if (lh <= 0) return 'L\'orario di fine Pranzo deve essere dopo l\'inizio.';
+      if (lh > 8) return 'Il turno Pranzo non può superare le 8 ore.';
+    }
+    if (dinnerStart && dinnerEnd) {
+      const dh = this.calcIntervalHours(dinnerStart, dinnerEnd, true);
+      if (dh <= 0 || dh > 10) {
+        return 'Il turno Cena deve durare tra 15 minuti e 10 ore (controlla inizio e fine).';
+      }
+    }
+    if (lunchEnd && dinnerStart && dinnerStart < lunchEnd) {
+      return 'Il turno Cena non può iniziare prima della fine del Pranzo.';
+    }
+    return null;
+  },
+
   calcShiftTotalHours(shift) {
-    const lunch = this.calcIntervalHours(shift.lunch_start, shift.lunch_end);
-    const dinner = this.calcIntervalHours(shift.dinner_start, shift.dinner_end);
+    const lunch = Math.max(0, this.calcIntervalHours(shift.lunch_start, shift.lunch_end, false));
+    const dinner = Math.max(0, this.calcIntervalHours(shift.dinner_start, shift.dinner_end, true));
     return Math.round((lunch + dinner) * 100) / 100;
+  },
+
+  yearMonthKey(year, monthIndex) {
+    return `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+  },
+
+  formatDateTimeShort(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }) +
+      ' alle ' + d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
   },
 
   getMonthRange(year, monthIndex) {
@@ -71,7 +107,7 @@ window.TimeUtils = {
 class DemoDataService {
   constructor() {
     this.isDemo = true;
-    this.STORAGE_KEY = 'vikos_turni_demo_v2';
+    this.STORAGE_KEY = 'vikos_turni_demo_v3';
     this.SESSION_KEY = 'vikos_turni_demo_session';
     this._ensureSeed();
   }
@@ -169,19 +205,35 @@ class DemoDataService {
 
     // Evita date duplicate se siamo nei primi giorni del mese
     const uniqueMap = new Map();
+    const nowIso = new Date().toISOString();
     for (const s of rawShifts) {
       const key = `${s.user_id}_${s.work_date}`;
       if (!uniqueMap.has(key)) {
         s.total_hours = window.TimeUtils.calcShiftTotalHours(s);
+        s.updated_at = s.updated_at || nowIso;
+        s.updated_by_admin = Boolean(s.updated_by_admin);
         uniqueMap.set(key, s);
       }
+    }
+
+    const ymNow = window.TimeUtils.yearMonthKey(y, m);
+    const ymPrev = m > 0 ? window.TimeUtils.yearMonthKey(y, m - 1) : null;
+    const payments = [
+      { user_id: 'u-marco', year_month: ymNow, is_paid: false, paid_at: null, advance_eur: 50, bonus_eur: 0, payment_notes: 'Acconto contanti' }
+    ];
+    if (ymPrev) {
+      payments.push(
+        { user_id: 'u-marco', year_month: ymPrev, is_paid: true, paid_at: nowIso, advance_eur: 0, bonus_eur: 20, payment_notes: 'Bonifico + extra sabato' },
+        { user_id: 'u-luca', year_month: ymPrev, is_paid: true, paid_at: nowIso, advance_eur: 0, bonus_eur: 0, payment_notes: 'Bonifico' }
+      );
     }
 
     const db = {
       profiles,
       shifts: Array.from(uniqueMap.values()),
+      payments,
       invites: [
-        { code: 'VIK-1234', full_name: 'Giulia Nuova', department: 'sala', hourly_rate: 8.50, used: false, created_at: new Date().toISOString() }
+        { code: 'VIK-1234', full_name: 'Giulia Nuova', department: 'sala', hourly_rate: 8.50, used: false, created_at: nowIso }
       ]
     };
     this._save(db);
@@ -238,6 +290,19 @@ class DemoDataService {
     localStorage.removeItem(this.SESSION_KEY);
   }
 
+  async resetPassword(email) {
+    if (!email || !email.includes('@')) throw new Error('Inserisci un indirizzo email valido.');
+    return 'In Modalità Demo la password è sempre "demo123". Con Supabase verrà inviata una vera email di reset!';
+  }
+
+  async getLastUserShift(userId) {
+    const db = this._load();
+    const list = db.shifts
+      .filter((s) => s.user_id === userId)
+      .sort((a, b) => b.work_date.localeCompare(a.work_date));
+    return list[0] || null;
+  }
+
   async getUserShifts(userId, year, monthIndex) {
     const db = this._load();
     const { start, end } = window.TimeUtils.getMonthRange(year, monthIndex);
@@ -247,6 +312,9 @@ class DemoDataService {
   }
 
   async upsertShift({ userId, workDate, lunchStart, lunchEnd, dinnerStart, dinnerEnd, notes, isAdminOverride }) {
+    const validationErr = window.TimeUtils.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
+    if (validationErr) throw new Error(validationErr);
+
     const db = this._load();
     if (!isAdminOverride && !window.TimeUtils.isEditableByEmployee(workDate)) {
       throw new Error('Turno bloccato: puoi modificare solo oggi o ieri (finestra 24 ore).');
@@ -262,6 +330,7 @@ class DemoDataService {
       dinner_end: dinnerEnd
     });
 
+    const nowIso = new Date().toISOString();
     if (existing) {
       existing.lunch_start = lunchStart || null;
       existing.lunch_end = lunchEnd || null;
@@ -269,6 +338,8 @@ class DemoDataService {
       existing.dinner_end = dinnerEnd || null;
       existing.total_hours = totalHours;
       existing.notes = notes || '';
+      existing.updated_at = nowIso;
+      existing.updated_by_admin = Boolean(isAdminOverride);
     } else {
       db.shifts.push({
         id: 's-' + Date.now(),
@@ -280,7 +351,9 @@ class DemoDataService {
         dinner_end: dinnerEnd || null,
         total_hours: totalHours,
         hourly_rate_snapshot: Number(profile.hourly_rate || 0),
-        notes: notes || ''
+        notes: notes || '',
+        updated_at: nowIso,
+        updated_by_admin: Boolean(isAdminOverride)
       });
     }
     this._save(db);
@@ -358,6 +431,37 @@ class DemoDataService {
     emp.is_active = Boolean(isActive);
     this._save(db);
   }
+
+  async getMonthPayments(year, monthIndex) {
+    const db = this._load();
+    const ym = window.TimeUtils.yearMonthKey(year, monthIndex);
+    return (db.payments || []).filter((p) => p.year_month === ym);
+  }
+
+  async getUserMonthPayment(userId, year, monthIndex) {
+    const list = await this.getMonthPayments(year, monthIndex);
+    return list.find((p) => p.user_id === userId) || null;
+  }
+
+  async upsertMonthPayment({ userId, year, monthIndex, isPaid, advanceEur, bonusEur, paymentNotes }) {
+    const db = this._load();
+    db.payments = db.payments || [];
+    const ym = window.TimeUtils.yearMonthKey(year, monthIndex);
+    let p = db.payments.find((x) => x.user_id === userId && x.year_month === ym);
+    const nowIso = new Date().toISOString();
+    if (!p) {
+      p = { user_id: userId, year_month: ym };
+      db.payments.push(p);
+    }
+    p.is_paid = Boolean(isPaid);
+    p.paid_at = p.is_paid ? (p.paid_at || nowIso) : null;
+    p.advance_eur = Math.max(0, Number(advanceEur || 0));
+    p.bonus_eur = Math.max(0, Number(bonusEur || 0));
+    p.payment_notes = (paymentNotes || '').trim();
+    p.updated_at = nowIso;
+    this._save(db);
+    return p;
+  }
 }
 
 // ============================================================================
@@ -430,6 +534,26 @@ class SupabaseDataService {
     await this.client.auth.signOut();
   }
 
+  async resetPassword(email) {
+    if (!email || !email.includes('@')) throw new Error('Inserisci la tua email nel campo Email prima di cliccare.');
+    const { error } = await this.client.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: window.location.origin + window.location.pathname
+    });
+    if (error) throw new Error(error.message);
+    return 'Email di recupero inviata! Controlla la tua casella di posta.';
+  }
+
+  async getLastUserShift(userId) {
+    const { data, error } = await this.client
+      .from('shifts')
+      .select('*')
+      .eq('user_id', userId)
+      .order('work_date', { ascending: false })
+      .limit(1);
+    if (error) throw new Error(error.message);
+    return (data && data[0]) || null;
+  }
+
   async getUserShifts(userId, year, monthIndex) {
     const { start, end } = window.TimeUtils.getMonthRange(year, monthIndex);
     const { data, error } = await this.client
@@ -444,6 +568,9 @@ class SupabaseDataService {
   }
 
   async upsertShift({ userId, workDate, lunchStart, lunchEnd, dinnerStart, dinnerEnd, notes }) {
+    const validationErr = window.TimeUtils.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
+    if (validationErr) throw new Error(validationErr);
+
     const payload = {
       user_id: userId,
       work_date: workDate,
@@ -556,6 +683,49 @@ class SupabaseDataService {
       .update({ is_active: Boolean(isActive) })
       .eq('id', userId);
     if (error) throw new Error(error.message);
+  }
+
+  async getMonthPayments(year, monthIndex) {
+    const ym = window.TimeUtils.yearMonthKey(year, monthIndex);
+    const { data, error } = await this.client
+      .from('monthly_payments')
+      .select('*')
+      .eq('year_month', ym);
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async getUserMonthPayment(userId, year, monthIndex) {
+    const ym = window.TimeUtils.yearMonthKey(year, monthIndex);
+    const { data, error } = await this.client
+      .from('monthly_payments')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('year_month', ym)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data || null;
+  }
+
+  async upsertMonthPayment({ userId, year, monthIndex, isPaid, advanceEur, bonusEur, paymentNotes }) {
+    const ym = window.TimeUtils.yearMonthKey(year, monthIndex);
+    const payload = {
+      user_id: userId,
+      year_month: ym,
+      is_paid: Boolean(isPaid),
+      paid_at: isPaid ? new Date().toISOString() : null,
+      advance_eur: Math.max(0, Number(advanceEur || 0)),
+      bonus_eur: Math.max(0, Number(bonusEur || 0)),
+      payment_notes: (paymentNotes || '').trim(),
+      updated_at: new Date().toISOString()
+    };
+    const { data, error } = await this.client
+      .from('monthly_payments')
+      .upsert(payload, { onConflict: 'user_id,year_month' })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
   }
 }
 

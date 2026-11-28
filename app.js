@@ -14,9 +14,13 @@ const state = {
   annYear: new Date().getFullYear(),
   admEmployees: [],
   admMonthShifts: [],
+  admMonthPayments: [],
   // Stato modali
   shiftTarget: null, // { userId, workDate, rate, isAdminOverride, existingShift }
   detailEmp: null,
+  detailShifts: [],
+  detailBaseEuro: 0,
+  detailTotalHours: 0,
   editEmpId: null
 };
 
@@ -37,6 +41,39 @@ function showToast(msg) {
   t.classList.remove('hidden');
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => t.classList.add('hidden'), 2800);
+}
+
+async function withLoading(btn, loadingText, fn) {
+  if (!btn) return fn();
+  if (btn.disabled) return;
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = loadingText;
+  try {
+    return await fn();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+function downloadCSV(filename, rows) {
+  const csv = '\uFEFF' + rows.map((r) =>
+    r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(';')
+  ).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function updateOnlineStatus() {
+  $('offline-banner').classList.toggle('hidden', navigator.onLine);
 }
 
 function deptBadge(dept) {
@@ -99,6 +136,9 @@ function populateTimeSelects() {
 async function initApp() {
   populateTimeSelects();
   bindEvents();
+  updateOnlineStatus();
+  window.addEventListener('online', updateOnlineStatus);
+  window.addEventListener('offline', updateOnlineStatus);
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -149,7 +189,10 @@ async function renderEmployeeMonth() {
   $('emp-month-label').textContent = formatMonthTitle(state.empYear, state.empMonth);
   $('emp-kpi-rate').textContent = `${Number(state.user.hourly_rate || 0).toLocaleString('it-IT', { minimumFractionDigits: 2 })} €/h`;
 
-  const shifts = await db.getUserShifts(state.user.id, state.empYear, state.empMonth);
+  const [shifts, payment] = await Promise.all([
+    db.getUserShifts(state.user.id, state.empYear, state.empMonth),
+    db.getUserMonthPayment(state.user.id, state.empYear, state.empMonth)
+  ]);
   const shiftMap = new Map(shifts.map((s) => [s.work_date, s]));
 
   let totalHours = 0;
@@ -163,6 +206,29 @@ async function renderEmployeeMonth() {
 
   $('emp-kpi-hours').textContent = `${totalHours.toFixed(2)} h`;
   $('emp-kpi-earn').textContent = TU.formatEur(totalEarn);
+
+  // Banner stato pagamento del mese (se il capo ha inserito acconto/bonus o segnato Pagato)
+  const payBanner = $('emp-payment-banner');
+  if (payment && (payment.is_paid || Number(payment.advance_eur) > 0 || Number(payment.bonus_eur) > 0)) {
+    const adv = Number(payment.advance_eur || 0);
+    const bon = Number(payment.bonus_eur || 0);
+    const net = Math.max(0, totalEarn + bon - adv);
+    const extraParts = [];
+    if (bon > 0) extraParts.push(`Bonus +${TU.formatEur(bon)}`);
+    if (adv > 0) extraParts.push(`Acconto -${TU.formatEur(adv)}`);
+    if (payment.payment_notes) extraParts.push(escapeHtml(payment.payment_notes));
+
+    payBanner.className = `emp-payment-banner ${payment.is_paid ? '' : 'pending'}`;
+    payBanner.innerHTML = `
+      <div>
+        <strong>${payment.is_paid ? '✅ Mese saldato dal titolare' : '💳 Aggiornamento pagamento'}</strong>
+        ${extraParts.length ? `<div class="small-text">${extraParts.join(' • ')}</div>` : ''}
+      </div>
+      <div><strong>${payment.is_paid ? `Saldato: ${TU.formatEur(net)}` : `Saldo residuo: ${TU.formatEur(net)}`}</strong></div>
+    `;
+  } else {
+    payBanner.classList.add('hidden');
+  }
 
   // Costruisci elenco giorni (in ordine inverso: i più recenti in alto!)
   const { lastDay } = TU.getMonthRange(state.empYear, state.empMonth);
@@ -251,13 +317,15 @@ async function renderEmployeeMonth() {
 async function renderAdminSummary() {
   $('adm-month-label').textContent = formatMonthTitle(state.admYear, state.admMonth);
 
-  const [employees, shifts] = await Promise.all([
+  const [employees, shifts, payments] = await Promise.all([
     db.getAllEmployees(),
-    db.getMonthShiftsAll(state.admYear, state.admMonth)
+    db.getMonthShiftsAll(state.admYear, state.admMonth),
+    db.getMonthPayments(state.admYear, state.admMonth)
   ]);
 
   state.admEmployees = employees;
   state.admMonthShifts = shifts;
+  state.admMonthPayments = payments;
 
   const deptFilter = $('adm-dept-filter').value;
   const shiftsByUser = new Map();
@@ -265,6 +333,7 @@ async function renderAdminSummary() {
     if (!shiftsByUser.has(s.user_id)) shiftsByUser.set(s.user_id, []);
     shiftsByUser.get(s.user_id).push(s);
   }
+  const paymentByUser = new Map(payments.map((p) => [p.user_id, p]));
 
   let teamHours = 0;
   let teamEuro = 0;
@@ -286,18 +355,38 @@ async function renderAdminSummary() {
 
   for (const emp of filtered) {
     const empShifts = shiftsByUser.get(emp.id) || [];
+    const pay = paymentByUser.get(emp.id) || null;
     let empHours = 0;
     let empEuro = 0;
+    let hasLongShift = false;
+    let hasNotes = false;
+
     for (const s of empShifts) {
       const h = Number(s.total_hours || 0);
       const r = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
       empHours += h;
       empEuro += h * r;
+      if (h > 10) hasLongShift = true;
+      if (s.notes && s.notes.trim()) hasNotes = true;
     }
 
+    const adv = Number(pay?.advance_eur || 0);
+    const bon = Number(pay?.bonus_eur || 0);
+    const netEuro = Math.max(0, empEuro + bon - adv);
+
     teamHours += empHours;
-    teamEuro += empEuro;
+    teamEuro += (empEuro + bon);
     if (empShifts.length > 0) activeWithShifts++;
+
+    const payBadge = pay?.is_paid
+      ? '<span class="badge badge-paid">✅ Pagato</span>'
+      : (empShifts.length > 0 ? '<span class="badge badge-unpaid">⏳ Da pagare</span>' : '');
+    const warnBadge = hasLongShift ? '<span class="badge badge-warn">⚠️ Turno &gt;10h</span>' : '';
+    const notesBadge = hasNotes ? '<span class="badge badge-open">📝 Note</span>' : '';
+
+    const extraMeta = [];
+    if (bon > 0) extraMeta.push(`Extra +${TU.formatEur(bon)}`);
+    if (adv > 0) extraMeta.push(`Acconto -${TU.formatEur(adv)}`);
 
     const row = document.createElement('div');
     row.className = 'summary-row';
@@ -306,15 +395,18 @@ async function renderAdminSummary() {
         <div class="summary-name">
           ${escapeHtml(emp.full_name)}
           ${deptBadge(emp.department)}
+          ${payBadge}
+          ${warnBadge}
+          ${notesBadge}
           ${emp.is_active ? '' : '<span class="badge badge-archived">Archiviato</span>'}
         </div>
         <div class="summary-meta">
-          Paga attuale: <strong>${TU.formatEur(emp.hourly_rate)}/h</strong> • ${empShifts.length} giorni lavorati
+          Paga: <strong>${TU.formatEur(emp.hourly_rate)}/h</strong> • ${empShifts.length} giorni${extraMeta.length ? ' • ' + extraMeta.join(' • ') : ''}
         </div>
       </div>
       <div class="summary-amounts">
-        <div class="summary-total-eur">${TU.formatEur(empEuro)}</div>
-        <div class="summary-total-h">${empHours.toFixed(2)} ore</div>
+        <div class="summary-total-eur">${TU.formatEur(netEuro)}</div>
+        <div class="summary-total-h">${empHours.toFixed(2)} ore${adv > 0 ? ' (netto)' : ''}</div>
       </div>
     `;
 
@@ -346,7 +438,12 @@ async function refreshEmployeeDetailList() {
   const emp = state.detailEmp;
   if (!emp) return;
 
-  const shifts = await db.getUserShifts(emp.id, state.admYear, state.admMonth);
+  const [shifts, payment] = await Promise.all([
+    db.getUserShifts(emp.id, state.admYear, state.admMonth),
+    db.getUserMonthPayment(emp.id, state.admYear, state.admMonth)
+  ]);
+
+  state.detailShifts = shifts;
   let totH = 0;
   let totEur = 0;
 
@@ -368,12 +465,18 @@ async function refreshEmployeeDetailList() {
     if (s.dinner_start && s.dinner_end) parts.push(`🌙 ${TU.formatTimeShort(s.dinner_start)}–${TU.formatTimeShort(s.dinner_end)}`);
     if (s.notes) parts.push(`📝 ${escapeHtml(s.notes)}`);
 
+    const auditStr = s.updated_at
+      ? `Salvato ${TU.formatDateTimeShort(s.updated_at)}${s.updated_by_admin ? ' (Capo)' : ''}`
+      : '';
+    const longWarn = h > 10 ? '<span class="badge badge-warn">⚠️ &gt;10h</span>' : '';
+
     const row = document.createElement('div');
     row.className = 'day-row editable has-shift';
     row.innerHTML = `
       <div class="day-main">
-        <div class="day-title">${formatDayLabel(s.work_date)} <span class="badge badge-open">Modifica Admin</span></div>
+        <div class="day-title">${formatDayLabel(s.work_date)} <span class="badge badge-open">Modifica Admin</span> ${longWarn}</div>
         <div class="day-shifts-text">${parts.join(' • ')} (${TU.formatEur(rate)}/h)</div>
+        ${auditStr ? `<div class="muted small-text">${auditStr}</div>` : ''}
       </div>
       <div class="day-right">
         <div class="day-hours">${h.toFixed(2)} h</div>
@@ -393,7 +496,27 @@ async function refreshEmployeeDetailList() {
     listEl.appendChild(row);
   }
 
-  $('detail-emp-totals').textContent = `Totale: ${totH.toFixed(2)} ore — ${TU.formatEur(totEur)}`;
+  state.detailTotalHours = totH;
+  state.detailBaseEuro = totEur;
+
+  $('detail-emp-totals').textContent = `Totale ore: ${totH.toFixed(2)} h — Lordo: ${TU.formatEur(totEur)}`;
+
+  // Popola pannello pagamenti
+  $('pay-is-paid').checked = Boolean(payment?.is_paid);
+  $('pay-advance').value = Number(payment?.advance_eur || 0);
+  $('pay-bonus').value = Number(payment?.bonus_eur || 0);
+  $('pay-notes').value = payment?.payment_notes || '';
+  updatePaymentNetPreview();
+}
+
+function updatePaymentNetPreview() {
+  const adv = Math.max(0, Number($('pay-advance').value || 0));
+  const bon = Math.max(0, Number($('pay-bonus').value || 0));
+  const net = Math.max(0, state.detailBaseEuro + bon - adv);
+  const paid = $('pay-is-paid').checked;
+  $('pay-net-summary').textContent = paid
+    ? `✅ Saldo finale segnato come PAGATO: ${TU.formatEur(net)}`
+    : `Saldo netto da pagare: ${TU.formatEur(net)} (Lordo ${TU.formatEur(state.detailBaseEuro)} + Extra ${TU.formatEur(bon)} - Acconto ${TU.formatEur(adv)})`;
 }
 
 async function renderAdminAnnual() {
@@ -650,7 +773,15 @@ function openShiftModal(target) {
   $('dinner-end').value = hasDinner ? TU.formatTimeShort(s.dinner_end) : '23:30';
 
   $('shift-notes').value = s?.notes || '';
-  $('btn-delete-shift').classList.toggle('hidden', !s);
+  $('btn-delete-shift').classList.toggle('hidden', !s || Boolean(target.isTemplateOnly));
+
+  const auditEl = $('shift-audit-info');
+  if (s && s.updated_at && !target.isTemplateOnly) {
+    auditEl.textContent = `Ultimo salvataggio: ${TU.formatDateTimeShort(s.updated_at)}${s.updated_by_admin ? ' (modificato dal Capo)' : ''}`;
+    auditEl.classList.remove('hidden');
+  } else {
+    auditEl.classList.add('hidden');
+  }
 
   updateShiftPreview();
   openModal('shift-modal');
@@ -658,12 +789,23 @@ function openShiftModal(target) {
 
 function updateShiftPreview() {
   if (!state.shiftTarget) return;
-  const lunchH = $('chk-lunch').checked
-    ? TU.calcIntervalHours($('lunch-start').value, $('lunch-end').value)
-    : 0;
-  const dinnerH = $('chk-dinner').checked
-    ? TU.calcIntervalHours($('dinner-start').value, $('dinner-end').value)
-    : 0;
+  const lunchOn = $('chk-lunch').checked;
+  const dinnerOn = $('chk-dinner').checked;
+  const lunchStart = lunchOn ? $('lunch-start').value : null;
+  const lunchEnd = lunchOn ? $('lunch-end').value : null;
+  const dinnerStart = dinnerOn ? $('dinner-start').value : null;
+  const dinnerEnd = dinnerOn ? $('dinner-end').value : null;
+
+  const err = (lunchOn || dinnerOn)
+    ? TU.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd })
+    : null;
+  if (err) {
+    $('shift-preview').innerHTML = `<span style="color:var(--danger);font-weight:600;">⚠️ ${escapeHtml(err)}</span>`;
+    return;
+  }
+
+  const lunchH = lunchOn ? TU.calcIntervalHours(lunchStart, lunchEnd, false) : 0;
+  const dinnerH = dinnerOn ? TU.calcIntervalHours(dinnerStart, dinnerEnd, true) : 0;
   const totalH = Math.round((lunchH + dinnerH) * 100) / 100;
   const earn = totalH * Number(state.shiftTarget.rate || 0);
   $('shift-preview').innerHTML = `Totale turno: <strong>${totalH.toFixed(2)} ore</strong> — <strong>${TU.formatEur(earn)}</strong>`;
@@ -692,10 +834,30 @@ function bindEvents() {
   $('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errEl = $('login-error');
+    const infoEl = $('login-info');
     errEl.classList.add('hidden');
+    infoEl.classList.add('hidden');
+    await withLoading($('btn-login-submit'), 'Accesso...', async () => {
+      try {
+        const user = await db.login($('login-email').value, $('login-password').value);
+        await enterApp(user);
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    });
+  });
+
+  // Password dimenticata
+  $('btn-forgot-password').addEventListener('click', async () => {
+    const errEl = $('login-error');
+    const infoEl = $('login-info');
+    errEl.classList.add('hidden');
+    infoEl.classList.add('hidden');
     try {
-      const user = await db.login($('login-email').value, $('login-password').value);
-      await enterApp(user);
+      const msg = await db.resetPassword($('login-email').value);
+      infoEl.textContent = msg;
+      infoEl.classList.remove('hidden');
     } catch (err) {
       errEl.textContent = err.message;
       errEl.classList.remove('hidden');
@@ -777,6 +939,38 @@ function bindEvents() {
   $('btn-add-today').addEventListener('click', () => openQuickDate(TU.todayISO()));
   $('btn-add-yesterday').addEventListener('click', () => openQuickDate(TU.yesterdayISO()));
 
+  // ⚡ Ripeti ultimo turno su Oggi
+  $('btn-repeat-last').addEventListener('click', async () => {
+    const last = await db.getLastUserShift(state.user.id);
+    if (!last) {
+      showToast('Non hai ancora nessun turno precedente da ripetere.');
+      return;
+    }
+    const todayISO = TU.todayISO();
+    const [y, m] = todayISO.split('-').map(Number);
+    state.empYear = y;
+    state.empMonth = m - 1;
+    const shifts = await db.getUserShifts(state.user.id, state.empYear, state.empMonth);
+    const existingToday = shifts.find((s) => s.work_date === todayISO);
+
+    openShiftModal({
+      userId: state.user.id,
+      empName: state.user.full_name,
+      workDate: todayISO,
+      rate: Number(existingToday?.hourly_rate_snapshot || state.user.hourly_rate || 0),
+      isAdminOverride: false,
+      isTemplateOnly: !existingToday,
+      existingShift: {
+        lunch_start: last.lunch_start,
+        lunch_end: last.lunch_end,
+        dinner_start: last.dinner_start,
+        dinner_end: last.dinner_end,
+        notes: ''
+      }
+    });
+    showToast('Orari dell\'ultimo turno precompilati! Controlla e salva.');
+  });
+
   // Modale Turno: toggle Pranzo/Cena e anteprima live
   $('chk-lunch').addEventListener('change', () => {
     $('lunch-times').classList.toggle('hidden', !$('chk-lunch').checked);
@@ -798,51 +992,43 @@ function bindEvents() {
 
     const lunchOn = $('chk-lunch').checked;
     const dinnerOn = $('chk-dinner').checked;
-    if (!lunchOn && !dinnerOn) {
-      errEl.textContent = 'Seleziona almeno un turno (Pranzo o Cena), oppure clicca Elimina.';
-      errEl.classList.remove('hidden');
-      return;
-    }
-
     const lunchStart = lunchOn ? $('lunch-start').value : null;
     const lunchEnd = lunchOn ? $('lunch-end').value : null;
     const dinnerStart = dinnerOn ? $('dinner-start').value : null;
     const dinnerEnd = dinnerOn ? $('dinner-end').value : null;
 
-    if (lunchOn && TU.calcIntervalHours(lunchStart, lunchEnd) <= 0) {
-      errEl.textContent = 'L\'orario di fine Pranzo deve essere dopo l\'inizio.';
-      errEl.classList.remove('hidden');
-      return;
-    }
-    if (dinnerOn && TU.calcIntervalHours(dinnerStart, dinnerEnd) <= 0) {
-      errEl.textContent = 'L\'orario di fine Cena deve essere diverso dall\'inizio.';
+    const validationErr = TU.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
+    if (validationErr) {
+      errEl.textContent = validationErr;
       errEl.classList.remove('hidden');
       return;
     }
 
-    try {
-      await db.upsertShift({
-        userId: state.shiftTarget.userId,
-        workDate: state.shiftTarget.workDate,
-        lunchStart,
-        lunchEnd,
-        dinnerStart,
-        dinnerEnd,
-        notes: $('shift-notes').value.trim(),
-        isAdminOverride: state.shiftTarget.isAdminOverride
-      });
-      closeModal('shift-modal');
-      showToast('Turno salvato!');
-      if (state.user.role === 'admin') {
-        await renderAdminSummary();
-        await refreshEmployeeDetailList();
-      } else {
-        await renderEmployeeMonth();
+    await withLoading($('btn-save-shift'), 'Salvataggio...', async () => {
+      try {
+        await db.upsertShift({
+          userId: state.shiftTarget.userId,
+          workDate: state.shiftTarget.workDate,
+          lunchStart,
+          lunchEnd,
+          dinnerStart,
+          dinnerEnd,
+          notes: $('shift-notes').value.trim(),
+          isAdminOverride: state.shiftTarget.isAdminOverride
+        });
+        closeModal('shift-modal');
+        showToast('Turno salvato!');
+        if (state.user.role === 'admin') {
+          await renderAdminSummary();
+          await refreshEmployeeDetailList();
+        } else {
+          await renderEmployeeMonth();
+        }
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
       }
-    } catch (err) {
-      errEl.textContent = err.message;
-      errEl.classList.remove('hidden');
-    }
+    });
   });
 
   // Elimina turno
@@ -923,6 +1109,140 @@ function bindEvents() {
       isAdminOverride: true,
       existingShift: existing
     });
+  });
+
+  // Admin: salva stato pagamento mensile (Pagato / Acconto / Extra)
+  ['pay-is-paid', 'pay-advance', 'pay-bonus'].forEach((id) => {
+    $(id).addEventListener('input', updatePaymentNetPreview);
+    $(id).addEventListener('change', updatePaymentNetPreview);
+  });
+
+  $('payment-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!state.detailEmp) return;
+    await withLoading($('btn-save-payment'), 'Salvo...', async () => {
+      try {
+        await db.upsertMonthPayment({
+          userId: state.detailEmp.id,
+          year: state.admYear,
+          monthIndex: state.admMonth,
+          isPaid: $('pay-is-paid').checked,
+          advanceEur: $('pay-advance').value,
+          bonusEur: $('pay-bonus').value,
+          paymentNotes: $('pay-notes').value
+        });
+        showToast('Stato pagamento salvato!');
+        await renderAdminSummary();
+      } catch (err) {
+        showToast('Errore: ' + err.message);
+      }
+    });
+  });
+
+  // Admin: Copia riepilogo per WhatsApp
+  $('btn-copy-wa').addEventListener('click', async () => {
+    const emp = state.detailEmp;
+    if (!emp) return;
+    const monthTitle = formatMonthTitle(state.admYear, state.admMonth);
+    const lines = [
+      `📋 *Riepilogo Ore — ${emp.full_name}*`,
+      `📅 Mese: ${monthTitle}`,
+      ''
+    ];
+    for (const s of state.detailShifts) {
+      const p = [];
+      if (s.lunch_start && s.lunch_end) p.push(`Pranzo ${TU.formatTimeShort(s.lunch_start)}-${TU.formatTimeShort(s.lunch_end)}`);
+      if (s.dinner_start && s.dinner_end) p.push(`Cena ${TU.formatTimeShort(s.dinner_start)}-${TU.formatTimeShort(s.dinner_end)}`);
+      lines.push(`• ${formatDayLabel(s.work_date)}: ${p.join(' + ')} (${Number(s.total_hours).toFixed(2)}h)`);
+    }
+    const adv = Math.max(0, Number($('pay-advance').value || 0));
+    const bon = Math.max(0, Number($('pay-bonus').value || 0));
+    const net = Math.max(0, state.detailBaseEuro + bon - adv);
+    lines.push('');
+    lines.push(`⏱️ Totale ore: *${state.detailTotalHours.toFixed(2)} h*`);
+    lines.push(`💶 Importo ore: ${TU.formatEur(state.detailBaseEuro)}`);
+    if (bon > 0) lines.push(`➕ Bonus/Extra: ${TU.formatEur(bon)}`);
+    if (adv > 0) lines.push(`➖ Acconto: ${TU.formatEur(adv)}`);
+    lines.push(`✅ *Totale netto: ${TU.formatEur(net)}*${$('pay-is-paid').checked ? ' (PAGATO)' : ''}`);
+
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      showToast('Riepilogo copiato! Incollalo su WhatsApp.');
+    } catch {
+      prompt('Copia il testo per WhatsApp:', lines.join('\n'));
+    }
+  });
+
+  // Admin: Scarica CSV singolo dipendente
+  $('btn-export-emp-csv').addEventListener('click', () => {
+    const emp = state.detailEmp;
+    if (!emp) return;
+    const ym = TU.yearMonthKey(state.admYear, state.admMonth);
+    const rows = [
+      ['Dipendente', 'Data', 'Inizio Pranzo', 'Fine Pranzo', 'Inizio Cena', 'Fine Cena', 'Ore Totali', 'Paga Oraria (€)', 'Importo (€)', 'Note']
+    ];
+    for (const s of state.detailShifts) {
+      const h = Number(s.total_hours || 0);
+      const r = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+      rows.push([
+        emp.full_name,
+        s.work_date,
+        TU.formatTimeShort(s.lunch_start),
+        TU.formatTimeShort(s.lunch_end),
+        TU.formatTimeShort(s.dinner_start),
+        TU.formatTimeShort(s.dinner_end),
+        h.toFixed(2).replace('.', ','),
+        r.toFixed(2).replace('.', ','),
+        (h * r).toFixed(2).replace('.', ','),
+        s.notes || ''
+      ]);
+    }
+    downloadCSV(`turni_${emp.full_name.replace(/\s+/g, '_')}_${ym}.csv`, rows);
+    showToast('CSV dipendente scaricato!');
+  });
+
+  // Admin: Scarica CSV intero mese (tutta la squadra)
+  $('btn-export-month-csv').addEventListener('click', () => {
+    const ym = TU.yearMonthKey(state.admYear, state.admMonth);
+    const shiftsByUser = new Map();
+    for (const s of state.admMonthShifts) {
+      if (!shiftsByUser.has(s.user_id)) shiftsByUser.set(s.user_id, []);
+      shiftsByUser.get(s.user_id).push(s);
+    }
+    const payByUser = new Map(state.admMonthPayments.map((p) => [p.user_id, p]));
+    const rows = [
+      ['Dipendente', 'Reparto', 'Giorni', 'Ore Totali', 'Lordo (€)', 'Bonus/Extra (€)', 'Acconto (€)', 'Netto Dovuto (€)', 'Stato Pagamento', 'Note Pagamento']
+    ];
+    for (const emp of state.admEmployees) {
+      const empShifts = shiftsByUser.get(emp.id) || [];
+      if (!emp.is_active && empShifts.length === 0) continue;
+      let hTot = 0;
+      let eurTot = 0;
+      for (const s of empShifts) {
+        const h = Number(s.total_hours || 0);
+        const r = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+        hTot += h;
+        eurTot += h * r;
+      }
+      const pay = payByUser.get(emp.id);
+      const bon = Number(pay?.bonus_eur || 0);
+      const adv = Number(pay?.advance_eur || 0);
+      const net = Math.max(0, eurTot + bon - adv);
+      rows.push([
+        emp.full_name,
+        emp.department,
+        empShifts.length,
+        hTot.toFixed(2).replace('.', ','),
+        eurTot.toFixed(2).replace('.', ','),
+        bon.toFixed(2).replace('.', ','),
+        adv.toFixed(2).replace('.', ','),
+        net.toFixed(2).replace('.', ','),
+        pay?.is_paid ? 'PAGATO' : 'DA PAGARE',
+        pay?.payment_notes || ''
+      ]);
+    }
+    downloadCSV(`riepilogo_squadra_${ym}.csv`, rows);
+    showToast('CSV mensile squadra scaricato!');
   });
 
   // Admin: crea codice invito
