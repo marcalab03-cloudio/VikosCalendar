@@ -118,10 +118,16 @@
     <!-- VISTA DIPENDENTE                                                     -->
     <!-- ==================================================================== -->
     <main id="employee-view" class="container hidden">
-      <!-- Notifica in-app appena apri la pagina se ci sono nuovi turni inseriti per te -->
+      <!-- Notifica in-app appena apri la pagina se ci sono nuovi turni inseriti/rimossi per te -->
       <section id="emp-new-shifts-banner" class="new-shifts-banner hidden">
         <div id="emp-new-shifts-text"></div>
         <button type="button" id="btn-dismiss-new-shifts" class="btn btn-primary btn-sm">✅ Ho visto</button>
+      </section>
+
+      <!-- Promemoria turni passati in cui eri in turno ma non hai ancora segnato le ore -->
+      <section id="emp-missing-shifts-banner" class="missing-shifts-banner hidden">
+        <div id="emp-missing-shifts-text"></div>
+        <div id="emp-missing-shifts-btns" class="btn-row"></div>
       </section>
 
       <!-- Navigazione dipendente (Pianifica Turni visibile solo ai Super) -->
@@ -151,7 +157,8 @@
           <button type="button" id="btn-hero-hours" class="btn btn-hero-primary">⏱️ Inserisci orari</button>
           <button type="button" id="btn-hero-notices" class="btn btn-hero-secondary">📢 Avvisi</button>
         </div>
-        <button type="button" id="btn-hero-extra" class="btn btn-hero-extra btn-full">⚡ Inserisci turno straordinario</button>
+        <button type="button" id="btn-hero-extra" class="btn btn-hero-extra btn-full hidden">⚡ Hai lavorato anche a Cena?</button>
+        <button type="button" id="btn-hero-unavail" class="btn btn-hero-unavail btn-full hidden">🚫 Segnala indisponibilità</button>
         <div class="today-hero-hint">💡 Swipe ⬆️⬇️ ultimi 7 turni • ➡️ orari • ⬅️ avvisi</div>
       </section>
 
@@ -254,16 +261,29 @@
 
       <!-- TAB 0: PIANIFICAZIONE TURNI SETTIMANALI -->
       <section id="admin-schedule-tab" class="hidden">
-        <div class="month-bar">
+        <div class="month-bar no-print">
           <button id="adm-prev-week" class="btn btn-icon" aria-label="Settimana precedente">◀</button>
-          <h2 id="adm-week-label" class="month-label">Settimana</h2>
-          <button id="adm-next-week" class="btn btn-icon" aria-label="Settimana successiva">▶</button>
+          <div style="text-align:center;">
+            <h2 id="adm-week-label" class="month-label">Settimana</h2>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btn-print-week" class="btn btn-secondary btn-sm" title="Stampa o salva PDF A4">🖨️ Stampa</button>
+            <button id="adm-next-week" class="btn btn-icon" aria-label="Settimana successiva">▶</button>
+          </div>
+        </div>
+
+        <!-- Intestazione visibile SOLO in stampa A4 -->
+        <div id="print-week-header" class="print-only-header">
+          <h1 id="print-week-title">Turni Vikos</h1>
         </div>
 
         <!-- Barra Pubblicazione Settimana (Bozza vs Pubblicato) -->
-        <div id="sched-publish-bar" class="sched-publish-bar">
+        <div id="sched-publish-bar" class="sched-publish-bar no-print">
           <div id="sched-publish-status"></div>
-          <button type="button" id="btn-publish-week" class="btn btn-approve btn-sm">📢 Pubblica turni ai dipendenti</button>
+          <div class="btn-row">
+            <button type="button" id="btn-discard-draft" class="btn btn-danger btn-sm hidden">↩️ Annulla bozza</button>
+            <button type="button" id="btn-publish-week" class="btn btn-approve btn-sm">📢 Pubblica turni ai dipendenti</button>
+          </div>
         </div>
 
         <!-- Sezione CUCINA -->
@@ -652,6 +672,44 @@
         <div class="spacer"></div>
         <button type="button" class="btn btn-primary" data-close-modal="notice-modal">Ho capito</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE: SEGNALA INDISPONIBILITÀ (Dipendente, giorni futuri)            -->
+  <!-- ====================================================================== -->
+  <div id="unavail-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h3 id="unavail-modal-title">🚫 Indisponibilità</h3>
+          <div class="muted small-text">Il Capo e i Super vedranno questo avviso quando preparano i turni</div>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="unavail-modal">&times;</button>
+      </div>
+      <form id="unavail-form" class="stack">
+        <div class="shift-block">
+          <label class="checkbox-row">
+            <input type="checkbox" id="unavail-lunch" checked />
+            <span><strong>☀️ Non posso a Pranzo</strong></span>
+          </label>
+          <label class="checkbox-row" style="margin-top:10px;">
+            <input type="checkbox" id="unavail-dinner" checked />
+            <span><strong>🌙 Non posso a Cena</strong></span>
+          </label>
+        </div>
+        <label class="field">
+          <span>Motivo breve (opzionale)</span>
+          <input type="text" id="unavail-reason" placeholder="es. Esame università, visita medica..." maxlength="80" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="btn-remove-unavail" class="btn btn-danger hidden">Rimuovi</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary" data-close-modal="unavail-modal">Annulla</button>
+          <button type="submit" id="btn-save-unavail" class="btn btn-primary">Salva</button>
+        </div>
+      </form>
     </div>
   </div>
 

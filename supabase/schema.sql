@@ -77,7 +77,20 @@ create table if not exists public.day_notices (
   updated_at timestamptz not null default now()
 );
 
--- 6. TABELLA PAGAMENTI MENSILI (Stato Pagato, Acconti, Bonus/Extra)
+-- 6. TABELLA INDISPONIBILITÀ DIPENDENTI ("Giovedì non posso")
+create table if not exists public.unavailabilities (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  work_date date not null,
+  lunch boolean not null default true,
+  dinner boolean not null default true,
+  reason text default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique(user_id, work_date)
+);
+
+-- 7. TABELLA PAGAMENTI MENSILI (Stato Pagato, Acconti, Mance)
 create table if not exists public.monthly_payments (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
@@ -97,6 +110,7 @@ create index if not exists idx_shifts_user_date on public.shifts(user_id, work_d
 create index if not exists idx_shifts_status on public.shifts(status);
 create index if not exists idx_scheduled_work_date on public.scheduled_shifts(work_date);
 create index if not exists idx_scheduled_user_date on public.scheduled_shifts(user_id, work_date);
+create index if not exists idx_unavail_work_date on public.unavailabilities(work_date);
 create index if not exists idx_monthly_payments_ym on public.monthly_payments(year_month);
 
 -- ============================================================================
@@ -227,6 +241,59 @@ begin
     and dinner = false;
 end;
 $$;
+
+-- Scarta tutte le modifiche in bozza di una settimana (ripristina i turni già pubblicati)
+create or replace function public.discard_week_draft(p_start date, p_end date)
+returns void
+language plpgsql
+security definer
+as $$
+begin
+  if not public.is_scheduler() then
+    raise exception 'Non autorizzato';
+  end if;
+
+  -- Elimina le righe mai pubblicate (create solo in bozza)
+  delete from public.scheduled_shifts
+  where work_date >= p_start
+    and work_date <= p_end
+    and is_published = false;
+
+  -- Ripristina le righe già pubblicate rimuovendo la bozza
+  update public.scheduled_shifts
+  set has_draft = false,
+      draft_lunch = lunch,
+      draft_lunch_start = lunch_start,
+      draft_dinner = dinner,
+      draft_dinner_start = dinner_start,
+      updated_at = now()
+  where work_date >= p_start
+    and work_date <= p_end
+    and is_published = true
+    and has_draft = true;
+end;
+$$;
+
+-- Trigger: quando un dipendente viene disattivato ("Ex dipendente"), pulisce i suoi turni futuri
+create or replace function public.after_profile_deactivate()
+returns trigger
+language plpgsql
+security definer
+as $$
+begin
+  if old.is_active = true and new.is_active = false then
+    delete from public.scheduled_shifts
+    where user_id = new.id
+      and work_date >= (now() at time zone 'Europe/Rome')::date;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_after_profile_deactivate on public.profiles;
+create trigger trg_after_profile_deactivate
+after update on public.profiles
+for each row execute function public.after_profile_deactivate();
 
 -- Restituisce gli straordinari e le modifiche tardive (>5gg) in attesa di conferma
 -- Nota: un Super NON vede i propri turni in attesa (solo l'Admin può approvarli!)
@@ -395,6 +462,9 @@ begin
     else
       new.status := 'approved';
     end if;
+  else
+    -- Quando l'Admin inserisce o modifica direttamente un turno, è sempre approvato
+    new.status := 'approved';
   end if;
 
   -- Fotografa la paga oraria del dipendente al momento dell'inserimento
@@ -463,6 +533,7 @@ alter table public.invites enable row level security;
 alter table public.shifts enable row level security;
 alter table public.scheduled_shifts enable row level security;
 alter table public.day_notices enable row level security;
+alter table public.unavailabilities enable row level security;
 alter table public.monthly_payments enable row level security;
 
 -- PROFILES:
@@ -580,6 +651,30 @@ for select using (
 
 drop policy if exists "notices_scheduler_all" on public.day_notices;
 create policy "notices_scheduler_all" on public.day_notices
+for all using (public.is_scheduler()) with check (public.is_scheduler());
+
+-- UNAVAILABILITIES (Indisponibilità segnalate dai dipendenti per giorni futuri):
+drop policy if exists "unavail_select" on public.unavailabilities;
+create policy "unavail_select" on public.unavailabilities
+for select using (
+  (user_id = auth.uid() and public.is_active_user())
+  or public.is_scheduler()
+);
+
+drop policy if exists "unavail_employee_manage" on public.unavailabilities;
+create policy "unavail_employee_manage" on public.unavailabilities
+for all using (
+  user_id = auth.uid()
+  and public.is_active_user()
+  and work_date >= (now() at time zone 'Europe/Rome')::date
+) with check (
+  user_id = auth.uid()
+  and public.is_active_user()
+  and work_date >= (now() at time zone 'Europe/Rome')::date
+);
+
+drop policy if exists "unavail_scheduler_all" on public.unavailabilities;
+create policy "unavail_scheduler_all" on public.unavailabilities
 for all using (public.is_scheduler()) with check (public.is_scheduler());
 
 -- MONTHLY PAYMENTS:

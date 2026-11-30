@@ -18,6 +18,7 @@ const state = {
   admMonth: new Date().getMonth(),
   admWeekMonday: TU.getMondayOfWeek(new Date()),
   schedModalState: null, // { dateISO, dept }
+  unavailTargetDate: null,
   annYear: new Date().getFullYear(),
   admEmployees: [],
   admMonthShifts: [],
@@ -285,7 +286,13 @@ async function enterApp(user) {
       $('emp-nav').classList.toggle('admin-nav-3', isSuper);
       $('nav-emp-schedule').classList.toggle('hidden', !isSuper);
       switchEmployeeTab('mine');
-      await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth(), checkNewScheduledShifts()]);
+      await Promise.all([
+        renderTodayHero(),
+        renderEmployeeWeek(),
+        renderEmployeeMonth(),
+        checkNewScheduledShifts(),
+        renderMissingShiftsBanner()
+      ]);
       if (isSuper) {
         // Monta l'alert straordinari subito in cima a employee-view (visibile appena apre l'app!)
         const empView = $('employee-view');
@@ -323,34 +330,82 @@ async function checkNewScheduledShifts() {
   const sigKey = `vikos_seen_sched_${state.user.id}`;
   const currentSigs = getSchedSignature(upcoming);
 
-  if (currentSigs.length === 0) {
-    banner.classList.add('hidden');
-    return;
+  const savedRaw = localStorage.getItem(sigKey);
+  const savedSigs = (savedRaw ? JSON.parse(savedRaw) : []).filter((sig) => sig.split(':')[0] >= todayISO);
+  const savedSet = new Set(savedSigs);
+  const currentSet = new Set(currentSigs);
+
+  const addedOrChangedDates = [];
+  for (const sc of upcoming) {
+    const sig = `${sc.work_date}:${sc.lunch ? (sc.lunch_start || '10:00') : '-'}:${sc.dinner ? (sc.dinner_start || '18:30') : '-'}`;
+    if (!savedSet.has(sig)) addedOrChangedDates.push(sc.work_date);
   }
 
-  const savedRaw = localStorage.getItem(sigKey);
-  const savedSet = new Set(savedRaw ? JSON.parse(savedRaw) : []);
-  const newItems = upcoming.filter((sc) => {
-    const sig = `${sc.work_date}:${sc.lunch ? (sc.lunch_start || '10:00') : '-'}:${sc.dinner ? (sc.dinner_start || '18:30') : '-'}`;
-    return !savedSet.has(sig);
-  });
+  const currentDatesSet = new Set(upcoming.map((sc) => sc.work_date));
+  const removedDates = [];
+  for (const sig of savedSigs) {
+    const dt = sig.split(':')[0];
+    if (!currentSet.has(sig) && !currentDatesSet.has(dt) && !removedDates.includes(dt)) {
+      removedDates.push(dt);
+    }
+  }
 
-  if (newItems.length > 0) {
-    const datesPreview = newItems
-      .sort((a, b) => a.work_date.localeCompare(b.work_date))
-      .slice(0, 5)
-      .map((x) => formatDayLabel(x.work_date))
-      .join(', ');
-    const extraMore = newItems.length > 5 ? ` (+ altri ${newItems.length - 5})` : '';
-    $('emp-new-shifts-text').innerHTML = `
-      <strong>🆕 ${newItems.length === 1 ? 'Nuovo turno pubblicato per te!' : `${newItems.length} nuovi turni pubblicati per te!`}</strong>
-      <div class="small-text">${datesPreview}${extraMore}</div>
-    `;
+  if (addedOrChangedDates.length > 0 || removedDates.length > 0) {
+    const lines = [];
+    if (addedOrChangedDates.length > 0) {
+      const uniq = Array.from(new Set(addedOrChangedDates)).sort();
+      const preview = uniq.slice(0, 5).map((d) => formatDayLabel(d)).join(', ');
+      const more = uniq.length > 5 ? ` (+ altri ${uniq.length - 5})` : '';
+      lines.push(`<strong>🆕 ${uniq.length === 1 ? 'Nuovo turno o modifica per te!' : `${uniq.length} turni nuovi o aggiornati per te!`}</strong><div class="small-text">${preview}${more}</div>`);
+    }
+    if (removedDates.length > 0) {
+      const uniqRem = Array.from(new Set(removedDates)).sort();
+      const previewRem = uniqRem.slice(0, 5).map((d) => formatDayLabel(d)).join(', ');
+      lines.push(`<strong style="color:#b45309;">⚠️ ${uniqRem.length === 1 ? 'Turno rimosso dal Capo:' : 'Turni rimossi dal Capo:'}</strong> <span class="small-text">${previewRem}</span>`);
+    }
+    $('emp-new-shifts-text').innerHTML = lines.join('<div style="height:4px;"></div>');
     banner.dataset.currentSigs = JSON.stringify(currentSigs);
     banner.classList.remove('hidden');
   } else {
     banner.classList.add('hidden');
   }
+}
+
+// Promemoria "Turni dimenticati": ultimi 14 giorni in cui il dipendente era in turno ma non ha inserito le ore
+async function renderMissingShiftsBanner() {
+  const banner = $('emp-missing-shifts-banner');
+  const btnsEl = $('emp-missing-shifts-btns');
+  const now = new Date();
+  const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14);
+  const startISO = TU.toDateISO(start);
+  const yestISO = TU.toDateISO(yest);
+
+  const [pastSched, pastShifts, yearPays] = await Promise.all([
+    db.getUserScheduledRange(state.user.id, startISO, yestISO),
+    db.getUserShiftsRange(state.user.id, startISO, yestISO),
+    db.getUserYearPayments(state.user.id, now.getFullYear())
+  ]);
+
+  const loggedDates = new Set(pastShifts.map((s) => s.work_date));
+  const paidMonths = new Set(yearPays.filter((p) => p.is_paid).map((p) => p.year_month));
+
+  const missing = pastSched
+    .filter((sc) => !loggedDates.has(sc.work_date) && !paidMonths.has(sc.work_date.slice(0, 7)))
+    .sort((a, b) => b.work_date.localeCompare(a.work_date));
+
+  if (missing.length === 0) {
+    banner.classList.add('hidden');
+    return;
+  }
+
+  $('emp-missing-shifts-text').innerHTML = `<strong>⏰ Hai ${missing.length} ${missing.length === 1 ? 'turno passato senza ore inserite' : 'turni passati senza ore inserite'}:</strong>`;
+  btnsEl.innerHTML = missing.slice(0, 5).map((sc) => `
+    <button type="button" class="btn btn-secondary btn-sm" data-fill-missing="${sc.work_date}">
+      ${formatDayLabel(sc.work_date)}
+    </button>
+  `).join('');
+  banner.classList.remove('hidden');
 }
 
 async function renderTodayHero(keepIndex = false) {
@@ -361,14 +416,18 @@ async function renderTodayHero(keepIndex = false) {
   const monday = TU.getMondayOfWeek(now);
   const weekDays = TU.getWeekDays(monday);
 
-  const [recentSched, recentShifts, recentNotices, weekNotices, recentCoworkers] = await Promise.all([
+  const [recentSched, recentShifts, recentNotices, weekNotices, recentCoworkers, yearPays, recentUnavails] = await Promise.all([
     db.getUserScheduledRange(state.user.id, start30ISO, todayISO),
     db.getUserShiftsRange(state.user.id, start30ISO, todayISO),
     db.getNoticesRange(start30ISO, todayISO),
     db.getNoticesRange(weekDays[0], weekDays[6]),
-    db.getCoworkersRange(start30ISO, todayISO)
+    db.getCoworkersRange(start30ISO, todayISO),
+    db.getUserYearPayments(state.user.id, now.getFullYear()),
+    db.getUserUnavailRange(state.user.id, todayISO, weekDays[6])
   ]);
 
+  const paidMonths = new Set(yearPays.filter((p) => p.is_paid).map((p) => p.year_month));
+  const unavailMap = new Map(recentUnavails.map((u) => [u.work_date, u]));
   const schedMap = new Map(recentSched.map((sc) => [sc.work_date, sc]));
   const shiftMap = new Map(recentShifts.map((s) => [s.work_date, s]));
   const noticeMap = new Map(recentNotices.map((n) => [n.work_date, n.message]));
@@ -404,6 +463,8 @@ async function renderTodayHero(keepIndex = false) {
       shift: sh,
       dayNotice,
       coworkers,
+      unavail: unavailMap.get(iso) || null,
+      isMonthPaid: paidMonths.has(iso.slice(0, 7)),
       weekNotices: relevantWeekNotices
     };
   });
@@ -498,12 +559,32 @@ function drawCurrentHeroCard() {
 
   const hoursBtn = $('btn-hero-hours');
   const extraBtn = $('btn-hero-extra');
+  const unavailBtn = $('btn-hero-unavail');
+
   if (ctx.dateISO > todayISO) {
     hoursBtn.disabled = true;
     hoursBtn.textContent = '📅 Turno futuro';
     extraBtn.classList.add('hidden');
+    // Sui giorni futuri mostra il tasto Indisponibilità
+    unavailBtn.classList.remove('hidden');
+    if (ctx.unavail) {
+      const slotTxt = ctx.unavail.lunch && ctx.unavail.dinner
+        ? 'tutto il giorno'
+        : ctx.unavail.lunch ? 'Pranzo' : 'Cena';
+      unavailBtn.classList.add('is-marked');
+      unavailBtn.textContent = `🚫 Indisponibile (${slotTxt}) — modifica`;
+    } else {
+      unavailBtn.classList.remove('is-marked');
+      unavailBtn.textContent = '🚫 Segnala indisponibilità';
+    }
+  } else if (ctx.isMonthPaid) {
+    hoursBtn.disabled = true;
+    hoursBtn.textContent = '🔒 Mese saldato';
+    extraBtn.classList.add('hidden');
+    unavailBtn.classList.add('hidden');
   } else {
     hoursBtn.disabled = false;
+    unavailBtn.classList.add('hidden');
     if (!ctx.sched && !ctx.shift) {
       hoursBtn.textContent = '⏱️ Inserisci orari';
     } else if (ctx.shift) {
@@ -513,9 +594,6 @@ function drawCurrentHeroCard() {
     }
 
     // Pulsante arancione sulla Hero Card SOLO sui mezzi turni:
-    // - Solo Pranzo -> "⚡ Hai lavorato anche a Cena?"
-    // - Solo Cena -> "⚡ Hai lavorato anche a Pranzo?"
-    // - Riposo o Pranzo+Cena -> nascosto (sui giorni di riposo basta il normale "⏱️ Inserisci orari", che manda già l'alert!)
     if (ctx.sched && ctx.sched.lunch && !ctx.sched.dinner) {
       extraBtn.textContent = '⚡ Hai lavorato anche a Cena?';
       extraBtn.classList.remove('hidden');
@@ -554,11 +632,13 @@ async function focusHeroOnDate(iso) {
     drawCurrentHeroCard();
   } else {
     const [y, m] = iso.split('-').map(Number);
-    const [schedList, shiftList, noticeList, coworkers] = await Promise.all([
+    const [schedList, shiftList, noticeList, coworkers, payMonth, unavailList] = await Promise.all([
       db.getUserScheduledRange(state.user.id, iso, iso),
       db.getUserShiftsRange(state.user.id, iso, iso),
       db.getNoticesRange(iso, iso),
-      db.getCoworkersRange(iso, iso)
+      db.getCoworkersRange(iso, iso),
+      db.getUserMonthPayment(state.user.id, y, m - 1),
+      db.getUserUnavailRange(state.user.id, iso, iso)
     ]);
     const sc = schedList[0] || null;
     const sh = shiftList[0] || null;
@@ -572,6 +652,8 @@ async function focusHeroOnDate(iso) {
       shift: sh,
       dayNotice,
       coworkers: dayCows,
+      unavail: unavailList[0] || null,
+      isMonthPaid: Boolean(payMonth?.is_paid),
       weekNotices
     });
     // Mantiene sempre l'ordine cronologico inverso (dal più recente al più vecchio)
@@ -585,6 +667,15 @@ async function focusHeroOnDate(iso) {
 function openTodayHoursAction() {
   const ctx = state.todayContext;
   if (!ctx) return;
+  // Fix: blocca anche lo swipe destro su giorni futuri o mesi già saldati!
+  if (ctx.dateISO > TU.todayISO()) {
+    showToast('Non puoi inserire ore per un giorno futuro.');
+    return;
+  }
+  if (ctx.isMonthPaid) {
+    showToast('Questo mese è già stato saldato dal Capo e non è modificabile.');
+    return;
+  }
   openShiftModal({
     userId: state.user.id,
     empName: state.user.full_name,
@@ -597,9 +688,22 @@ function openTodayHoursAction() {
   });
 }
 
+function openTodayUnavailModal() {
+  const ctx = state.todayContext;
+  if (!ctx || ctx.dateISO <= TU.todayISO()) return;
+  state.unavailTargetDate = ctx.dateISO;
+  const u = ctx.unavail;
+  $('unavail-modal-title').textContent = `🚫 Indisponibilità — ${formatDayLabel(ctx.dateISO)}`;
+  $('unavail-lunch').checked = u ? Boolean(u.lunch) : true;
+  $('unavail-dinner').checked = u ? Boolean(u.dinner) : true;
+  $('unavail-reason').value = u?.reason || '';
+  $('btn-remove-unavail').classList.toggle('hidden', !u);
+  openModal('unavail-modal');
+}
+
 function openTodayExtraAction() {
   const ctx = state.todayContext;
-  if (!ctx || ctx.dateISO > TU.todayISO()) return;
+  if (!ctx || ctx.dateISO > TU.todayISO() || ctx.isMonthPaid) return;
   openShiftModal({
     userId: state.user.id,
     empName: state.user.full_name,
@@ -655,15 +759,17 @@ async function renderEmployeeWeek() {
   const days = TU.getWeekDays(state.empWeekMonday);
   $('emp-week-label').textContent = formatWeekRangeLabel(state.empWeekMonday);
 
-  const [scheduled, notices, coworkers, weekShifts] = await Promise.all([
+  const [scheduled, notices, coworkers, weekShifts, weekUnavails] = await Promise.all([
     db.getUserScheduledRange(state.user.id, days[0], days[6]),
     db.getNoticesRange(days[0], days[6]),
     db.getCoworkersRange(days[0], days[6]),
-    db.getUserShiftsRange(state.user.id, days[0], days[6])
+    db.getUserShiftsRange(state.user.id, days[0], days[6]),
+    db.getUserUnavailRange(state.user.id, days[0], days[6])
   ]);
   const schedMap = new Map(scheduled.map((sc) => [sc.work_date, sc]));
   const shiftMap = new Map(weekShifts.map((s) => [s.work_date, s]));
   const noticeMap = new Map(notices.map((n) => [n.work_date, n.message]));
+  const unavailMap = new Map(weekUnavails.map((u) => [u.work_date, u]));
   const cowByDate = new Map();
   for (const cw of coworkers) {
     if (cw.user_id === state.user.id) continue;
@@ -679,6 +785,7 @@ async function renderEmployeeWeek() {
   for (const iso of days) {
     const sc = schedMap.get(iso);
     const sh = shiftMap.get(iso);
+    const unav = unavailMap.get(iso);
     const noticeMsg = sc ? noticeMap.get(iso) : null; // visibile SOLO se lavora quel giorno!
     if (noticeMsg) visibleNotices.push({ iso, msg: noticeMsg });
 
@@ -689,7 +796,9 @@ async function renderEmployeeWeek() {
     const cell = document.createElement('div');
     cell.className = `emp-week-cell ${(sc || sh) ? 'working' : ''} ${iso === todayISO ? 'today' : ''}`;
 
-    let slotsHtml = '<div class="slot-off">Riposo</div>';
+    let slotsHtml = unav
+      ? '<div class="emp-week-slots"><span class="slot-pill slot-unavail">🚫 Indisp.</span></div>'
+      : '<div class="slot-off">Riposo</div>';
     if (sc) {
       const pills = [];
       if (sc.lunch) {
@@ -988,7 +1097,9 @@ async function renderPendingAlerts() {
 
 async function renderAdminSchedule() {
   const days = TU.getWeekDays(state.admWeekMonday);
-  $('adm-week-label').textContent = `Settimana ${formatWeekRangeLabel(state.admWeekMonday)}`;
+  const weekLabelText = `Settimana ${formatWeekRangeLabel(state.admWeekMonday)}`;
+  $('adm-week-label').textContent = weekLabelText;
+  $('print-week-title').textContent = `Vikos Turni — ${weekLabelText}`;
 
   const [employees, scheduled, notices] = await Promise.all([
     db.getSchedulableEmployees(),
@@ -1010,18 +1121,22 @@ async function renderAdminSchedule() {
   const pubBar = $('sched-publish-bar');
   const pubStatus = $('sched-publish-status');
   const pubBtn = $('btn-publish-week');
+  const discardBtn = $('btn-discard-draft');
   if (!hasAnyActive && !hasDraft) {
     pubBar.className = 'sched-publish-bar';
     pubStatus.innerHTML = '<strong>Nessun turno inserito in questa settimana</strong>';
     pubBtn.classList.add('hidden');
+    discardBtn.classList.add('hidden');
   } else if (hasDraft) {
     pubBar.className = 'sched-publish-bar has-draft';
     pubStatus.innerHTML = '<strong>🟡 Modifiche in bozza non ancora visibili ai dipendenti</strong><div class="small-text">I turni già pubblicati restano invariati finché non premi Pubblica.</div>';
     pubBtn.classList.remove('hidden');
+    discardBtn.classList.remove('hidden');
   } else {
     pubBar.className = 'sched-publish-bar is-published';
     pubStatus.innerHTML = '<strong>✅ Turni pubblicati e visibili ai dipendenti</strong>';
     pubBtn.classList.add('hidden');
+    discardBtn.classList.add('hidden');
   }
 
   renderDeptScheduleTable('sched-table-cucina', 'sched-stats-cucina', 'cucina', cucinaEmps, days, schedMap, noticeMap);
@@ -1068,9 +1183,11 @@ function renderDeptScheduleTable(containerId, statsId, deptKey, emps, days, sche
     const noticeBadge = dayNotice ? ' <span class="badge badge-warn" title="Avviso presente">📢</span>' : '';
     const todayBadge = iso === todayISO ? ' <span class="badge badge-open">Oggi</span>' : '';
 
+    const covMini = `<span class="sched-cov-mini">☀️${lunchPills.length} • 🌙${dinnerPills.length}</span>`;
+
     return `
       <tr class="sched-row ${iso === todayISO ? 'today' : ''}" data-open-sched-day="${iso}" data-sched-dept="${deptKey}">
-        <td class="sched-day-col">${formatDayLabel(iso)}${todayBadge}${noticeBadge}</td>
+        <td class="sched-day-col">${formatDayLabel(iso)}${todayBadge}${noticeBadge}${covMini}</td>
         <td><div class="sched-pills-wrap">${lunchPills.length ? lunchPills.join('') : '<span class="sched-empty">—</span>'}</div></td>
         <td><div class="sched-pills-wrap">${dinnerPills.length ? dinnerPills.join('') : '<span class="sched-empty">—</span>'}</div></td>
       </tr>
@@ -1110,14 +1227,16 @@ async function openSchedDayModal(dateISO, deptKey) {
   $('sched-modal-title').textContent = `${deptTitle} — ${formatDayLabel(dateISO)}`;
   $('sched-modal-sub').textContent = 'Attiva ☀️ Pranzo o 🌙 Cena e scegli l\'orario di inizio';
 
-  const [employees, scheduled, notices] = await Promise.all([
+  const [employees, scheduled, notices, unavails] = await Promise.all([
     db.getSchedulableEmployees(),
     db.getAllScheduledRange(dateISO, dateISO),
-    db.getNoticesRange(dateISO, dateISO)
+    db.getNoticesRange(dateISO, dateISO),
+    db.getAllUnavailRange(dateISO, dateISO)
   ]);
 
   const deptEmps = employees.filter((e) => e.is_active && (deptKey === 'cucina' ? e.department === 'cucina' : e.department !== 'cucina'));
   const schedMap = new Map(scheduled.map((sc) => [sc.user_id, sc]));
+  const unavailMap = new Map(unavails.map((u) => [u.user_id, u]));
   const notice = notices.find((n) => n.work_date === dateISO);
   $('sched-modal-notice').value = notice?.message || '';
 
@@ -1159,10 +1278,19 @@ async function openSchedDayModal(dateISO, deptKey) {
          </select>`
       : '';
 
+    const unav = unavailMap.get(emp.id);
+    let unavBadge = '';
+    if (unav) {
+      const slotDesc = unav.lunch && unav.dinner ? 'Tutto il giorno' : unav.lunch ? 'Pranzo' : 'Cena';
+      const reasonTxt = unav.reason ? ` — ${escapeHtml(unav.reason)}` : '';
+      unavBadge = `<div style="margin-top:3px;"><span class="badge badge-rejected">🚫 Indisponibile (${slotDesc}${reasonTxt})</span></div>`;
+    }
+
     return `
       <div class="sched-emp-row">
         <div>
           <strong>${escapeHtml(emp.full_name)}</strong> ${deptBadge(emp.department)}
+          ${unavBadge}
         </div>
         <div class="sched-toggle-group">
           <span class="sched-slot-wrap">
@@ -1188,11 +1316,26 @@ async function openSchedDayModal(dateISO, deptKey) {
 async function renderAdminSummary() {
   $('adm-month-label').textContent = formatMonthTitle(state.admYear, state.admMonth);
 
-  const [employees, shifts, payments] = await Promise.all([
+  const { start, end } = TU.getMonthRange(state.admYear, state.admMonth);
+  const yestISO = TU.yesterdayISO();
+  const pastEndISO = end < yestISO ? end : yestISO;
+
+  const [employees, shifts, payments, pastScheduled] = await Promise.all([
     db.getAllEmployees(),
     db.getMonthShiftsAll(state.admYear, state.admMonth),
-    db.getMonthPayments(state.admYear, state.admMonth)
+    db.getMonthPayments(state.admYear, state.admMonth),
+    pastEndISO >= start ? db.getAllScheduledRange(start, pastEndISO) : Promise.resolve([])
   ]);
+
+  // Calcola turni dimenticati (pianificati e pubblicati in giorni passati ma senza ore segnate)
+  const loggedKeySet = new Set(shifts.map((s) => `${s.user_id}_${s.work_date}`));
+  const missingByUser = new Map();
+  for (const sc of pastScheduled) {
+    if (sc.is_published === false || (!sc.lunch && !sc.dinner)) continue;
+    if (!loggedKeySet.has(`${sc.user_id}_${sc.work_date}`)) {
+      missingByUser.set(sc.user_id, (missingByUser.get(sc.user_id) || 0) + 1);
+    }
+  }
 
   state.admEmployees = employees;
   state.admMonthShifts = shifts;
@@ -1258,6 +1401,10 @@ async function renderAdminSummary() {
       ? '<span class="badge badge-paid">✅ Pagato</span>'
       : (empShifts.length > 0 ? '<span class="badge badge-unpaid">⏳ Da pagare</span>' : '');
     const warnBadge = hasLongShift ? '<span class="badge badge-warn">⚠️ Turno lungo</span>' : '';
+    const missingCount = missingByUser.get(emp.id) || 0;
+    const missingBadge = missingCount > 0
+      ? `<span class="badge badge-pending">⏰ ${missingCount} ${missingCount === 1 ? 'turno mancante' : 'turni mancanti'}</span>`
+      : '';
     const notesBadge = hasNotes ? '<span class="badge badge-open">📝 Note</span>' : '';
 
     const extraMeta = [];
@@ -1272,6 +1419,7 @@ async function renderAdminSummary() {
           ${escapeHtml(emp.full_name)}
           ${deptBadge(emp.department)}
           ${payBadge}
+          ${missingBadge}
           ${warnBadge}
           ${notesBadge}
           ${emp.is_active ? '' : '<span class="badge badge-archived">Ex dipendente</span>'}
@@ -1754,11 +1902,12 @@ function openShiftModal(target) {
 
   const isScheduledEmployeeMode = !target.isAdminOverride && !isExtraMode && Boolean(hint);
 
+  // Fix: include anche eventuali slot già salvati (es. straordinario aggiunto su mezzo turno) così non spariscono riaprendo!
   const hasLunch = isScheduledEmployeeMode
-    ? Boolean(hint.lunch)
+    ? (Boolean(hint.lunch) || Boolean(s && s.lunch_start && s.lunch_end))
     : (s ? Boolean(s.lunch_start && s.lunch_end) : Boolean(hint?.lunch));
   const hasDinner = isScheduledEmployeeMode
-    ? Boolean(hint.dinner)
+    ? (Boolean(hint.dinner) || Boolean(s && s.dinner_start && s.dinner_end))
     : (s ? Boolean(s.dinner_start && s.dinner_end) : Boolean(hint?.dinner));
 
   // Nei turni pianificati dal Capo: mostra SOLO i blocchi assegnati senza checkbox da spuntare
@@ -1797,7 +1946,8 @@ function openShiftModal(target) {
   syncEndSelectOptions('dinner', (s && s.dinner_end) ? TU.formatTimeShort(s.dinner_end) : null);
 
   $('shift-notes').value = s?.notes || '';
-  $('btn-delete-shift').classList.toggle('hidden', !s || Boolean(target.isTemplateOnly));
+  const canDelete = Boolean(s) && !target.isTemplateOnly && (target.isAdminOverride || TU.daysSince(target.workDate) <= 5);
+  $('btn-delete-shift').classList.toggle('hidden', !canDelete);
 
   // Campo paga oraria del singolo turno (visibile solo al Capo)
   const adminRateRow = $('shift-admin-rate-row');
@@ -1992,10 +2142,73 @@ function bindEvents() {
     });
   });
 
+  // Promemoria turni dimenticati: click su un giorno apre subito quel giorno nella Hero Card + modale
+  $('emp-missing-shifts-btns').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-fill-missing]');
+    if (!btn) return;
+    const iso = btn.getAttribute('data-fill-missing');
+    await focusHeroOnDate(iso);
+    openTodayHoursAction();
+  });
+
   // Dipendente: Hero Card (bottoni + swipe ⬆️⬇️ ultimi 7 turni, ➡️ orari, ⬅️ avvisi)
   $('btn-hero-hours').addEventListener('click', openTodayHoursAction);
   $('btn-hero-extra').addEventListener('click', openTodayExtraAction);
+  $('btn-hero-unavail').addEventListener('click', openTodayUnavailModal);
   $('btn-hero-notices').addEventListener('click', openTodayNoticesModal);
+
+  // Salva / Rimuovi indisponibilità dipendente
+  $('unavail-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const dateISO = state.unavailTargetDate;
+    if (!dateISO) return;
+    const lunch = $('unavail-lunch').checked;
+    const dinner = $('unavail-dinner').checked;
+    await withLoading($('btn-save-unavail'), 'Salvo...', async () => {
+      try {
+        await db.setUnavailability({
+          userId: state.user.id,
+          workDate: dateISO,
+          lunch,
+          dinner,
+          reason: $('unavail-reason').value.trim()
+        });
+        closeModal('unavail-modal');
+        showToast((lunch || dinner) ? 'Indisponibilità salvata!' : 'Indisponibilità rimossa.');
+        // Aggiorna la card corrente e la griglia settimanale
+        const idx = state.heroCards.findIndex((c) => c.dateISO === dateISO);
+        if (idx >= 0) {
+          state.heroCards[idx].unavail = (lunch || dinner)
+            ? { work_date: dateISO, lunch, dinner, reason: $('unavail-reason').value.trim() }
+            : null;
+          drawCurrentHeroCard();
+        }
+        await renderEmployeeWeek();
+      } catch (err) {
+        showToast('Errore: ' + err.message);
+      }
+    });
+  });
+
+  $('btn-remove-unavail').addEventListener('click', async () => {
+    const dateISO = state.unavailTargetDate;
+    if (!dateISO) return;
+    await withLoading($('btn-remove-unavail'), '...', async () => {
+      try {
+        await db.setUnavailability({ userId: state.user.id, workDate: dateISO, lunch: false, dinner: false, reason: '' });
+        closeModal('unavail-modal');
+        showToast('Indisponibilità rimossa.');
+        const idx = state.heroCards.findIndex((c) => c.dateISO === dateISO);
+        if (idx >= 0) {
+          state.heroCards[idx].unavail = null;
+          drawCurrentHeroCard();
+        }
+        await renderEmployeeWeek();
+      } catch (err) {
+        showToast('Errore: ' + err.message);
+      }
+    });
+  });
   $('btn-hero-prev').addEventListener('click', () => stepHeroCard(1));
   $('btn-hero-next').addEventListener('click', () => stepHeroCard(-1));
 
@@ -2172,7 +2385,7 @@ function bindEvents() {
         if (state.user.role === 'admin') {
           await Promise.all([renderPendingAlerts(), renderAdminSummary(), refreshEmployeeDetailList()]);
         } else {
-          await Promise.all([renderTodayHero(true), renderEmployeeWeek(), renderEmployeeMonth()]);
+          await Promise.all([renderTodayHero(true), renderEmployeeWeek(), renderEmployeeMonth(), renderMissingShiftsBanner()]);
         }
       } catch (err) {
         errEl.textContent = err.message;
@@ -2193,10 +2406,9 @@ function bindEvents() {
       closeModal('shift-modal');
       showToast('Turno eliminato.');
       if (state.user.role === 'admin') {
-        await renderAdminSummary();
-        await refreshEmployeeDetailList();
+        await Promise.all([renderPendingAlerts(), renderAdminSummary(), refreshEmployeeDetailList()]);
       } else {
-        await Promise.all([renderTodayHero(), renderEmployeeMonth()]);
+        await Promise.all([renderTodayHero(true), renderEmployeeWeek(), renderEmployeeMonth(), renderMissingShiftsBanner()]);
       }
     } catch (err) {
       $('shift-error').textContent = err.message;
@@ -2273,6 +2485,24 @@ function bindEvents() {
 
   $('btn-copy-cucina').addEventListener('click', () => copyDeptFromPrevWeek('cucina', 'Cucina'));
   $('btn-copy-sala').addEventListener('click', () => copyDeptFromPrevWeek('sala', 'Sala'));
+
+  $('btn-print-week').addEventListener('click', () => {
+    window.print();
+  });
+
+  $('btn-discard-draft').addEventListener('click', async () => {
+    if (!confirm('Annullare tutte le modifiche in bozza di questa settimana e tornare ai turni già pubblicati?')) return;
+    const days = TU.getWeekDays(state.admWeekMonday);
+    await withLoading($('btn-discard-draft'), 'Annullo...', async () => {
+      try {
+        await db.discardWeekDraft(days[0], days[6]);
+        showToast('Bozza annullata: ripristinati i turni pubblicati.');
+        await renderAdminSchedule();
+      } catch (err) {
+        showToast('Errore: ' + err.message);
+      }
+    });
+  });
 
   $('btn-publish-week').addEventListener('click', async () => {
     const days = TU.getWeekDays(state.admWeekMonday);

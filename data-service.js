@@ -136,7 +136,7 @@ window.TimeUtils = {
 class DemoDataService {
   constructor() {
     this.isDemo = true;
-    this.STORAGE_KEY = 'vikos_turni_demo_v7';
+    this.STORAGE_KEY = 'vikos_turni_demo_v8';
     this.SESSION_KEY = 'vikos_turni_demo_session';
     this._ensureSeed();
   }
@@ -306,6 +306,9 @@ class DemoDataService {
       scheduled_shifts: Array.from(scheduledMap.values()),
       day_notices: [
         { work_date: todayISO, message: 'Tavolata da 28 persone alle 20:30 — preparare sala grande!' }
+      ],
+      unavailabilities: [
+        { id: 'unav-demo-1', user_id: 'u-sofia', work_date: weekDays[3], lunch: false, dinner: true, reason: 'Esame università' }
       ],
       payments,
       invites: [
@@ -593,6 +596,13 @@ class DemoDataService {
     const emp = db.profiles.find((p) => p.id === userId);
     if (!emp) throw new Error('Dipendente non trovato');
     emp.is_active = Boolean(isActive);
+    // Se disattivato ("Ex dipendente"), rimuove eventuali turni futuri fantasma lasciando intatto lo storico
+    if (!emp.is_active) {
+      const todayISO = window.TimeUtils.todayISO();
+      db.scheduled_shifts = (db.scheduled_shifts || []).filter(
+        (sc) => !(sc.user_id === userId && sc.work_date >= todayISO)
+      );
+    }
     this._save(db);
   }
 
@@ -729,6 +739,24 @@ class DemoDataService {
     this._save(db);
   }
 
+  async discardWeekDraft(startISO, endISO) {
+    const db = this._load();
+    const nextList = [];
+    for (const sc of (db.scheduled_shifts || [])) {
+      if (sc.work_date >= startISO && sc.work_date <= endISO) {
+        if (!sc.is_published) continue; // elimina bozze mai pubblicate
+        sc.has_draft = false;
+        sc.draft_lunch = Boolean(sc.lunch);
+        sc.draft_lunch_start = sc.lunch_start;
+        sc.draft_dinner = Boolean(sc.dinner);
+        sc.draft_dinner_start = sc.dinner_start;
+      }
+      nextList.push(sc);
+    }
+    db.scheduled_shifts = nextList;
+    this._save(db);
+  }
+
   async copyWeekSchedule(fromDays, toDays, deptFilter = 'all') {
     const db = this._load();
     db.scheduled_shifts = db.scheduled_shifts || [];
@@ -828,6 +856,44 @@ class DemoDataService {
       db.day_notices[idx].message = text;
     } else {
       db.day_notices.push({ work_date: workDate, message: text });
+    }
+    this._save(db);
+  }
+
+  // --- Indisponibilità dipendenti (Demo) ---
+  async getUserUnavailRange(userId, startISO, endISO) {
+    const db = this._load();
+    return (db.unavailabilities || []).filter(
+      (u) => u.user_id === userId && u.work_date >= startISO && u.work_date <= endISO && (u.lunch || u.dinner)
+    );
+  }
+
+  async getAllUnavailRange(startISO, endISO) {
+    const db = this._load();
+    return (db.unavailabilities || []).filter(
+      (u) => u.work_date >= startISO && u.work_date <= endISO && (u.lunch || u.dinner)
+    );
+  }
+
+  async setUnavailability({ userId, workDate, lunch, dinner, reason }) {
+    const db = this._load();
+    db.unavailabilities = db.unavailabilities || [];
+    const idx = db.unavailabilities.findIndex((u) => u.user_id === userId && u.work_date === workDate);
+    if (!lunch && !dinner) {
+      if (idx >= 0) db.unavailabilities.splice(idx, 1);
+    } else if (idx >= 0) {
+      db.unavailabilities[idx].lunch = Boolean(lunch);
+      db.unavailabilities[idx].dinner = Boolean(dinner);
+      db.unavailabilities[idx].reason = (reason || '').trim();
+    } else {
+      db.unavailabilities.push({
+        id: 'unav-' + Date.now(),
+        user_id: userId,
+        work_date: workDate,
+        lunch: Boolean(lunch),
+        dinner: Boolean(dinner),
+        reason: (reason || '').trim()
+      });
     }
     this._save(db);
   }
@@ -1266,6 +1332,14 @@ class SupabaseDataService {
     if (error) throw new Error(error.message);
   }
 
+  async discardWeekDraft(startISO, endISO) {
+    const { error } = await this.client.rpc('discard_week_draft', {
+      p_start: startISO,
+      p_end: endISO
+    });
+    if (error) throw new Error(error.message);
+  }
+
   async copyWeekSchedule(fromDays, toDays, deptFilter = 'all') {
     const [sourceItems, emps, currentUser] = await Promise.all([
       this.getAllScheduledRange(fromDays[0], fromDays[6]),
@@ -1349,6 +1423,51 @@ class SupabaseDataService {
     const { error } = await this.client
       .from('day_notices')
       .upsert({ work_date: workDate, message: text, updated_at: new Date().toISOString() }, { onConflict: 'work_date' });
+    if (error) throw new Error(error.message);
+  }
+
+  // --- Indisponibilità dipendenti (Supabase) ---
+  async getUserUnavailRange(userId, startISO, endISO) {
+    const { data, error } = await this.client
+      .from('unavailabilities')
+      .select('*')
+      .eq('user_id', userId)
+      .gte('work_date', startISO)
+      .lte('work_date', endISO);
+    if (error) throw new Error(error.message);
+    return (data || []).filter((u) => u.lunch || u.dinner);
+  }
+
+  async getAllUnavailRange(startISO, endISO) {
+    const { data, error } = await this.client
+      .from('unavailabilities')
+      .select('*')
+      .gte('work_date', startISO)
+      .lte('work_date', endISO);
+    if (error) throw new Error(error.message);
+    return (data || []).filter((u) => u.lunch || u.dinner);
+  }
+
+  async setUnavailability({ userId, workDate, lunch, dinner, reason }) {
+    if (!lunch && !dinner) {
+      const { error } = await this.client
+        .from('unavailabilities')
+        .delete()
+        .eq('user_id', userId)
+        .eq('work_date', workDate);
+      if (error) throw new Error(error.message);
+      return;
+    }
+    const { error } = await this.client
+      .from('unavailabilities')
+      .upsert({
+        user_id: userId,
+        work_date: workDate,
+        lunch: Boolean(lunch),
+        dinner: Boolean(dinner),
+        reason: (reason || '').trim(),
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'user_id,work_date' });
     if (error) throw new Error(error.message);
   }
 }
