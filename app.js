@@ -504,13 +504,30 @@ function drawCurrentHeroCard() {
     extraBtn.classList.add('hidden');
   } else {
     hoursBtn.disabled = false;
-    extraBtn.classList.remove('hidden');
     if (!ctx.sched && !ctx.shift) {
       hoursBtn.textContent = '⏱️ Inserisci orari';
     } else if (ctx.shift) {
       hoursBtn.textContent = '✏️ Modifica orari';
     } else {
       hoursBtn.textContent = '⏱️ Inserisci orari';
+    }
+
+    // Pulsante straordinario contestuale sulla Hero Card:
+    // - Pranzo + Cena già in turno -> nascosto
+    // - Solo Pranzo -> "⚡ Hai lavorato anche a Cena?"
+    // - Solo Cena -> "⚡ Hai lavorato anche a Pranzo?"
+    // - Riposo -> "⚡ Inserisci turno straordinario"
+    if (ctx.sched && ctx.sched.lunch && ctx.sched.dinner) {
+      extraBtn.classList.add('hidden');
+    } else if (ctx.sched && ctx.sched.lunch && !ctx.sched.dinner) {
+      extraBtn.textContent = '⚡ Hai lavorato anche a Cena?';
+      extraBtn.classList.remove('hidden');
+    } else if (ctx.sched && !ctx.sched.lunch && ctx.sched.dinner) {
+      extraBtn.textContent = '⚡ Hai lavorato anche a Pranzo?';
+      extraBtn.classList.remove('hidden');
+    } else {
+      extraBtn.textContent = '⚡ Inserisci turno straordinario';
+      extraBtn.classList.remove('hidden');
     }
   }
 
@@ -594,9 +611,21 @@ function openTodayExtraAction() {
     rate: Number(ctx.shift?.hourly_rate_snapshot || state.user.hourly_rate || 0),
     isAdminOverride: false,
     isExtraRequest: true,
-    scheduledHint: null,
+    scheduledHint: ctx.sched || null,
     existingShift: ctx.shift
   });
+  // Se mancava solo Pranzo o solo Cena, apre subito spuntato anche lo slot mancante
+  if (ctx.sched && ctx.sched.lunch && !ctx.sched.dinner) {
+    $('chk-dinner').checked = true;
+    $('dinner-times').classList.remove('hidden');
+    syncEndSelectOptions('dinner', ctx.shift?.dinner_end ? TU.formatTimeShort(ctx.shift.dinner_end) : null);
+    updateShiftPreview();
+  } else if (ctx.sched && !ctx.sched.lunch && ctx.sched.dinner) {
+    $('chk-lunch').checked = true;
+    $('lunch-times').classList.remove('hidden');
+    syncEndSelectOptions('lunch', ctx.shift?.lunch_end ? TU.formatTimeShort(ctx.shift.lunch_end) : null);
+    updateShiftPreview();
+  }
 }
 
 function openTodayNoticesModal() {
