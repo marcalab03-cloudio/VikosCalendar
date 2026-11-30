@@ -11,6 +11,7 @@ const state = {
   empMonth: new Date().getMonth(),
   empAnnYear: new Date().getFullYear(),
   empWeekMonday: TU.getMondayOfWeek(new Date()),
+  todayContext: null, // { sched, shift, todayNotice, weekNotices }
   admYear: new Date().getFullYear(),
   admMonth: new Date().getMonth(),
   admWeekMonday: TU.getMondayOfWeek(new Date()),
@@ -257,7 +258,7 @@ async function enterApp(user) {
     $('emp-nav').classList.toggle('admin-nav-3', isSuper);
     $('nav-emp-schedule').classList.toggle('hidden', !isSuper);
     switchEmployeeTab('mine');
-    await Promise.all([renderEmployeeWeek(), renderEmployeeMonth()]);
+    await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth()]);
     if (isSuper) {
       // Monta subito l'alert straordinari visibile anche al Super
       const superMount = $('super-schedule-mount');
@@ -272,6 +273,144 @@ async function enterApp(user) {
 // ============================================================================
 // VISTA DIPENDENTE
 // ============================================================================
+async function renderTodayHero() {
+  const todayISO = TU.todayISO();
+  const now = new Date();
+  const monday = TU.getMondayOfWeek(now);
+  const weekDays = TU.getWeekDays(monday);
+
+  const [weekSched, weekNotices, monthShifts] = await Promise.all([
+    db.getUserScheduledRange(state.user.id, weekDays[0], weekDays[6]),
+    db.getNoticesRange(weekDays[0], weekDays[6]),
+    db.getUserShifts(state.user.id, now.getFullYear(), now.getMonth())
+  ]);
+
+  const schedMap = new Map(weekSched.map((sc) => [sc.work_date, sc]));
+  const todaySched = schedMap.get(todayISO) || null;
+  const todayShift = monthShifts.find((s) => s.work_date === todayISO) || null;
+
+  // Filtra solo gli avvisi dei giorni in cui il dipendente lavora
+  const relevantNotices = weekNotices
+    .filter((n) => schedMap.has(n.work_date) && n.message)
+    .sort((a, b) => a.work_date.localeCompare(b.work_date));
+  const todayNotice = relevantNotices.find((n) => n.work_date === todayISO) || null;
+
+  state.todayContext = {
+    todayISO,
+    sched: todaySched,
+    shift: todayShift,
+    todayNotice,
+    weekNotices: relevantNotices
+  };
+
+  const heroEl = $('emp-today-hero');
+  heroEl.classList.toggle('is-off', !todaySched);
+
+  $('today-hero-date').textContent = now.toLocaleDateString('it-IT', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long'
+  });
+
+  const statusEl = $('today-hero-status');
+  if (todayShift) {
+    if (todayShift.status === 'pending_approval') {
+      statusEl.className = 'badge badge-pending';
+      statusEl.textContent = '⏳ Straordinario in attesa';
+    } else if (todayShift.status === 'rejected') {
+      statusEl.className = 'badge badge-rejected';
+      statusEl.textContent = '❌ Non approvato';
+    } else {
+      const h = Number(todayShift.total_hours || 0);
+      statusEl.className = 'badge badge-paid';
+      statusEl.textContent = `✅ Segnate ${h.toFixed(2)} h`;
+    }
+  } else if (todaySched) {
+    statusEl.className = 'badge badge-open';
+    statusEl.textContent = 'Ore da inserire';
+  } else {
+    statusEl.className = 'badge badge-lock';
+    statusEl.textContent = 'Giorno di riposo';
+  }
+
+  const slotsEl = $('today-hero-slots');
+  if (todaySched) {
+    const pills = [];
+    if (todaySched.lunch) {
+      pills.push(`<div class="hero-slot-pill">☀️ Pranzo dalle ${TU.formatTimeShort(todaySched.lunch_start || '10:00')}</div>`);
+    }
+    if (todaySched.dinner) {
+      pills.push(`<div class="hero-slot-pill">🌙 Cena dalle ${TU.formatTimeShort(todaySched.dinner_start || '18:30')}</div>`);
+    }
+    slotsEl.innerHTML = pills.join('');
+  } else {
+    slotsEl.innerHTML = '<div class="hero-slot-pill">🎉 Nessun turno in programma oggi</div>';
+  }
+
+  const hoursBtn = $('btn-hero-hours');
+  if (!todaySched && !todayShift) {
+    hoursBtn.textContent = '⚡ Turno straordinario';
+  } else if (todayShift) {
+    hoursBtn.textContent = '✏️ Modifica orari';
+  } else {
+    hoursBtn.textContent = '⏱️ Inserisci orari';
+  }
+
+  const noticeBtn = $('btn-hero-notices');
+  if (todayNotice) {
+    noticeBtn.classList.add('has-notice');
+    noticeBtn.textContent = '📢 1 Avviso oggi!';
+  } else if (relevantNotices.length > 0) {
+    noticeBtn.classList.remove('has-notice');
+    noticeBtn.textContent = `📢 Avvisi (${relevantNotices.length})`;
+  } else {
+    noticeBtn.classList.remove('has-notice');
+    noticeBtn.textContent = '📢 Avvisi';
+  }
+}
+
+function openTodayHoursAction() {
+  const ctx = state.todayContext;
+  if (!ctx) return;
+  openShiftModal({
+    userId: state.user.id,
+    empName: state.user.full_name,
+    workDate: ctx.todayISO,
+    rate: Number(ctx.shift?.hourly_rate_snapshot || state.user.hourly_rate || 0),
+    isAdminOverride: false,
+    isExtraRequest: !ctx.sched,
+    scheduledHint: ctx.sched,
+    existingShift: ctx.shift
+  });
+}
+
+function openTodayNoticesModal() {
+  const ctx = state.todayContext;
+  const body = $('notice-modal-body');
+  if (!ctx || (!ctx.todayNotice && ctx.weekNotices.length === 0)) {
+    body.innerHTML = '<p class="muted" style="text-align:center;padding:12px;">Nessun avviso dal Capo per oggi o per i tuoi turni di questa settimana.</p>';
+  } else {
+    const blocks = [];
+    if (ctx.todayNotice) {
+      blocks.push(`
+        <div class="week-notice-item" style="font-size:0.98rem;padding:12px 14px;">
+          <strong>📢 AVVISO DI OGGI (${formatDayLabel(ctx.todayISO)}):</strong><br/>
+          ${escapeHtml(ctx.todayNotice.message)}
+        </div>
+      `);
+    }
+    const others = ctx.weekNotices.filter((n) => n.work_date !== ctx.todayISO);
+    if (others.length > 0) {
+      blocks.push('<div class="muted small-text" style="margin-top:6px;">Altri avvisi della settimana:</div>');
+      for (const n of others) {
+        blocks.push(`<div class="week-notice-item"><strong>${formatDayLabel(n.work_date)}:</strong> ${escapeHtml(n.message)}</div>`);
+      }
+    }
+    body.innerHTML = blocks.join('');
+  }
+  openModal('notice-modal');
+}
+
 async function renderEmployeeWeek() {
   const days = TU.getWeekDays(state.empWeekMonday);
   $('emp-week-label').textContent = formatWeekRangeLabel(state.empWeekMonday);
@@ -1417,10 +1556,38 @@ function bindEvents() {
     showAuthView();
   });
 
+  // Dipendente: Hero Card di oggi (bottoni + swipe destra/sinistra su mobile)
+  $('btn-hero-hours').addEventListener('click', openTodayHoursAction);
+  $('btn-hero-notices').addEventListener('click', openTodayNoticesModal);
+
+  let heroTouchX = null;
+  let heroTouchY = null;
+  $('emp-today-hero').addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    heroTouchX = e.touches[0].clientX;
+    heroTouchY = e.touches[0].clientY;
+  }, { passive: true });
+
+  $('emp-today-hero').addEventListener('touchend', (e) => {
+    if (heroTouchX === null || e.changedTouches.length !== 1) return;
+    const dx = e.changedTouches[0].clientX - heroTouchX;
+    const dy = e.changedTouches[0].clientY - heroTouchY;
+    heroTouchX = null;
+    heroTouchY = null;
+    // Riconosce solo uno swipe orizzontale deciso (> 55px e più orizzontale che verticale)
+    if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+      if (dx > 0) {
+        openTodayHoursAction(); // swipe verso destra -> inserimento orari
+      } else {
+        openTodayNoticesModal(); // swipe verso sinistra -> avvisi
+      }
+    }
+  }, { passive: true });
+
   // Dipendente: switch tra "I miei turni", "Annuale" e (se Super) "Pianifica Turni"
   $('nav-emp-mine').addEventListener('click', async () => {
     switchEmployeeTab('mine');
-    await Promise.all([renderEmployeeWeek(), renderEmployeeMonth()]);
+    await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth()]);
   });
 
   $('nav-emp-annual').addEventListener('click', async () => {
@@ -1576,7 +1743,7 @@ function bindEvents() {
         if (state.user.role === 'admin') {
           await Promise.all([renderPendingAlerts(), renderAdminSummary(), refreshEmployeeDetailList()]);
         } else {
-          await Promise.all([renderEmployeeWeek(), renderEmployeeMonth()]);
+          await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth()]);
         }
       } catch (err) {
         errEl.textContent = err.message;
@@ -1600,7 +1767,7 @@ function bindEvents() {
         await renderAdminSummary();
         await refreshEmployeeDetailList();
       } else {
-        await renderEmployeeMonth();
+        await Promise.all([renderTodayHero(), renderEmployeeMonth()]);
       }
     } catch (err) {
       $('shift-error').textContent = err.message;

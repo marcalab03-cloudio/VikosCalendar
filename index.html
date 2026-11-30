@@ -123,6 +123,21 @@
 
       <!-- Sezione personale dipendente -->
       <div id="emp-personal-section" class="stack-lg">
+      <!-- HERO CARD DI OGGI (subito visibile in grande al login su cellulare) -->
+      <section id="emp-today-hero" class="today-hero">
+        <div class="today-hero-top">
+          <span class="today-hero-eyebrow">OGGI</span>
+          <span id="today-hero-status" class="badge"></span>
+        </div>
+        <h2 id="today-hero-date" class="today-hero-date">Oggi</h2>
+        <div id="today-hero-slots" class="today-hero-slots"></div>
+        <div class="today-hero-actions">
+          <button type="button" id="btn-hero-hours" class="btn btn-hero-primary">⏱️ Inserisci orari</button>
+          <button type="button" id="btn-hero-notices" class="btn btn-hero-secondary">📢 Avvisi</button>
+        </div>
+        <div class="today-hero-hint">💡 Tocca un tasto oppure fai swipe ➡️ (orari) o ⬅️ (avvisi)</div>
+      </section>
+
       <!-- Pianificazione Settimanale (i turni assegnati dal Capo) -->
       <section class="card schedule-card">
         <div class="card-header">
@@ -587,6 +602,27 @@
           <button type="submit" class="btn btn-primary">Salva modifiche</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE: AVVISI DI OGGI / SETTIMANA (Dipendente)                        -->
+  <!-- ====================================================================== -->
+  <div id="notice-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h3>📢 Avvisi del Capo</h3>
+          <div id="notice-modal-sub" class="muted small-text">Avvisi per i tuoi giorni di turno</div>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="notice-modal">&times;</button>
+      </div>
+      <div id="notice-modal-body" class="stack"></div>
+      <div class="modal-actions" style="margin-top:16px;">
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-primary" data-close-modal="notice-modal">Ho capito</button>
+      </div>
     </div>
   </div>
 
