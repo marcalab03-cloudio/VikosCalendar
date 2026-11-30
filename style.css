@@ -651,6 +651,46 @@ body {
   color: var(--primary);
 }
 
+/* Notifica nuovi turni all'apertura (Dipendente) */
+.new-shifts-banner {
+  background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+  border: 2px solid #10b981;
+  color: #065f46;
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  box-shadow: var(--shadow);
+}
+
+.hero-coworkers {
+  font-size: 0.86rem;
+  background: rgba(255, 255, 255, 0.14);
+  padding: 7px 11px;
+  border-radius: 10px;
+  line-height: 1.35;
+}
+
+.week-coworkers {
+  font-size: 0.68rem;
+  color: var(--muted);
+  margin-top: 3px;
+  line-height: 1.2;
+}
+
+@media (max-width: 480px) {
+  .today-hero {
+    padding: 16px 14px;
+    gap: 9px;
+  }
+  .today-hero-date {
+    font-size: 1.35rem;
+  }
+}
+
 /* Hero Card di Oggi (Dipendente) */
 .today-hero {
   background: linear-gradient(135deg, #1e3a5f 0%, #0369a1 100%);

@@ -114,6 +114,12 @@
     <!-- VISTA DIPENDENTE                                                     -->
     <!-- ==================================================================== -->
     <main id="employee-view" class="container hidden">
+      <!-- Notifica in-app appena apri la pagina se ci sono nuovi turni inseriti per te -->
+      <section id="emp-new-shifts-banner" class="new-shifts-banner hidden">
+        <div id="emp-new-shifts-text"></div>
+        <button type="button" id="btn-dismiss-new-shifts" class="btn btn-primary btn-sm">✅ Ho visto</button>
+      </section>
+
       <!-- Navigazione dipendente (Pianifica Turni visibile solo ai Super) -->
       <nav id="emp-nav" class="admin-nav">
         <button id="nav-emp-mine" class="admin-tab active" type="button">⏱️ I miei turni</button>
@@ -136,6 +142,7 @@
         </div>
         <h2 id="today-hero-date" class="today-hero-date">Oggi</h2>
         <div id="today-hero-slots" class="today-hero-slots"></div>
+        <div id="today-hero-coworkers" class="hero-coworkers hidden"></div>
         <div class="today-hero-actions">
           <button type="button" id="btn-hero-hours" class="btn btn-hero-primary">⏱️ Inserisci orari</button>
           <button type="button" id="btn-hero-notices" class="btn btn-hero-secondary">📢 Avvisi</button>
@@ -298,13 +305,18 @@
           <div class="card-header">
             <h3>Dettaglio per dipendente</h3>
             <div class="btn-row">
+              <select id="adm-pay-filter" class="select-sm">
+                <option value="all">Tutti i pagamenti</option>
+                <option value="unpaid">⏳ Solo da pagare</option>
+                <option value="paid">✅ Già pagati</option>
+              </select>
               <select id="adm-dept-filter" class="select-sm">
                 <option value="all">Tutti i reparti</option>
                 <option value="sala">🍽️ Sala</option>
                 <option value="cucina">👨‍🍳 Cucina</option>
                 <option value="altro">Altro</option>
               </select>
-              <button type="button" id="btn-export-month-csv" class="btn btn-secondary btn-sm">📥 CSV Mese</button>
+              <button type="button" id="btn-export-month-csv" class="btn btn-secondary btn-sm">📥 Foglio Excel</button>
             </div>
           </div>
           <div id="adm-summary-list" class="summary-list"></div>
@@ -409,7 +421,7 @@
           <div class="card-header">
             <h3>Dipendenti registrati</h3>
             <label class="checkbox-inline small-text">
-              <input type="checkbox" id="show-archived" /> Mostra archiviati
+              <input type="checkbox" id="show-archived" /> Mostra ex dipendenti
             </label>
           </div>
           <div id="adm-employees-list" class="employees-list"></div>
@@ -441,6 +453,9 @@
           <span>Giorno del turno straordinario</span>
           <input type="date" id="shift-extra-date" />
         </label>
+        <div id="shift-overwrite-warn" class="info-box hidden" style="background:#fef3c7;border-color:#f59e0b;color:#92400e;">
+          ⚠️ Hai già un turno salvato in questa data: qui sotto vedi i vecchi orari, salvando li aggiornerai.
+        </div>
 
         <!-- Pranzo -->
         <div id="lunch-block" class="shift-block">
@@ -521,7 +536,7 @@
         <div id="detail-emp-totals" class="detail-totals"></div>
         <div class="btn-row">
           <button type="button" id="btn-copy-wa" class="btn btn-secondary btn-sm">📋 Copia per WhatsApp</button>
-          <button type="button" id="btn-export-emp-csv" class="btn btn-secondary btn-sm">📥 Scarica CSV</button>
+          <button type="button" id="btn-export-emp-csv" class="btn btn-secondary btn-sm">📥 Foglio Excel</button>
         </div>
       </div>
 
@@ -624,6 +639,34 @@
         <div class="spacer"></div>
         <button type="button" class="btn btn-primary" data-close-modal="notice-modal">Ho capito</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE: IMPOSTA NUOVA PASSWORD (dopo link recupero email)              -->
+  <!-- ====================================================================== -->
+  <div id="recovery-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>🔑 Imposta nuova password</h3>
+        <button type="button" class="btn-close" data-close-modal="recovery-modal">&times;</button>
+      </div>
+      <form id="recovery-form" class="stack">
+        <label class="field">
+          <span>Nuova password (min. 6 caratteri)</span>
+          <input type="password" id="recovery-new-pass" required minlength="6" autocomplete="new-password" />
+        </label>
+        <label class="field">
+          <span>Conferma nuova password</span>
+          <input type="password" id="recovery-confirm-pass" required minlength="6" autocomplete="new-password" />
+        </label>
+        <p id="recovery-error" class="error-msg hidden"></p>
+        <div class="modal-actions">
+          <div class="spacer"></div>
+          <button type="submit" id="btn-save-recovery" class="btn btn-primary">Aggiorna password</button>
+        </div>
+      </form>
     </div>
   </div>
 

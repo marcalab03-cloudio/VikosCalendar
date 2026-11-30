@@ -370,6 +370,14 @@ class DemoDataService {
     return 'In Modalità Demo la password è sempre "demo123". Con Supabase verrà inviata una vera email di reset!';
   }
 
+  onPasswordRecovery() {
+    // Non necessario in demo
+  }
+
+  async updatePassword(newPassword) {
+    if (!newPassword || newPassword.length < 6) throw new Error('Minimo 6 caratteri.');
+  }
+
   async getLastUserShift(userId) {
     const db = this._load();
     const list = db.shifts
@@ -414,7 +422,14 @@ class DemoDataService {
 
     const db = this._load();
     if (!isAdminOverride && !window.TimeUtils.isEditableByEmployee(workDate)) {
-      throw new Error('Turno bloccato: puoi modificare solo oggi o ieri (finestra 24 ore).');
+      throw new Error('Turno non modificabile (oltre 31 giorni).');
+    }
+    if (!isAdminOverride) {
+      const ym = workDate.slice(0, 7);
+      const isPaid = (db.payments || []).some((p) => p.user_id === userId && p.year_month === ym && p.is_paid);
+      if (isPaid) {
+        throw new Error('Questo mese è già stato segnato come PAGATO dal Capo e non è più modificabile.');
+      }
     }
     const profile = db.profiles.find((p) => p.id === userId);
     if (!profile) throw new Error('Dipendente non trovato.');
@@ -486,7 +501,14 @@ class DemoDataService {
   async deleteShift({ userId, workDate, isAdminOverride }) {
     const db = this._load();
     if (!isAdminOverride && !window.TimeUtils.isEditableByEmployee(workDate)) {
-      throw new Error('Turno bloccato: solo il capo può eliminare turni più vecchi di 24 ore.');
+      throw new Error('Turno bloccato: solo il capo può eliminare questo turno.');
+    }
+    if (!isAdminOverride) {
+      const ym = workDate.slice(0, 7);
+      const isPaid = (db.payments || []).some((p) => p.user_id === userId && p.year_month === ym && p.is_paid);
+      if (isPaid) {
+        throw new Error('Mese già pagato: non puoi eliminare turni.');
+      }
     }
     db.shifts = db.shifts.filter((s) => !(s.user_id === userId && s.work_date === workDate));
     this._save(db);
@@ -571,6 +593,12 @@ class DemoDataService {
     const db = this._load();
     const ym = window.TimeUtils.yearMonthKey(year, monthIndex);
     return (db.payments || []).filter((p) => p.year_month === ym);
+  }
+
+  async getYearPaymentsAll(year) {
+    const db = this._load();
+    const prefix = `${year}-`;
+    return (db.payments || []).filter((p) => p.year_month.startsWith(prefix));
   }
 
   async getUserMonthPayment(userId, year, monthIndex) {
@@ -660,19 +688,45 @@ class DemoDataService {
     return sourceItems.length;
   }
 
+  async getCoworkersRange(startISO, endISO) {
+    const db = this._load();
+    const empMap = new Map(db.profiles.filter((p) => p.is_active).map((p) => [p.id, p]));
+    return (db.scheduled_shifts || [])
+      .filter((sc) => sc.work_date >= startISO && sc.work_date <= endISO && (sc.lunch || sc.dinner) && empMap.has(sc.user_id))
+      .map((sc) => {
+        const emp = empMap.get(sc.user_id);
+        return {
+          work_date: sc.work_date,
+          user_id: sc.user_id,
+          full_name: emp.full_name,
+          department: emp.department,
+          lunch: sc.lunch,
+          dinner: sc.dinner
+        };
+      });
+  }
+
   async getPendingExtraShifts() {
     const db = this._load();
+    const currentUid = localStorage.getItem(this.SESSION_KEY);
+    const currentUser = db.profiles.find((p) => p.id === currentUid);
+    const isAdmin = currentUser?.role === 'admin';
     const empMap = new Map(db.profiles.map((p) => [p.id, p]));
     return db.shifts
-      .filter((s) => s.status === 'pending_approval')
+      .filter((s) => s.status === 'pending_approval' && (isAdmin || s.user_id !== currentUid))
       .sort((a, b) => b.work_date.localeCompare(a.work_date))
       .map((s) => ({ ...s, employee: empMap.get(s.user_id) || null }));
   }
 
   async reviewExtraShift(shiftId, approve) {
     const db = this._load();
+    const currentUid = localStorage.getItem(this.SESSION_KEY);
+    const currentUser = db.profiles.find((p) => p.id === currentUid);
     const s = db.shifts.find((x) => x.id === shiftId);
     if (!s) throw new Error('Turno non trovato');
+    if (currentUser?.role !== 'admin' && s.user_id === currentUid) {
+      throw new Error('Non puoi approvare un tuo turno: deve confermarlo il Capo.');
+    }
     s.status = approve ? 'approved' : 'rejected';
     s.updated_at = new Date().toISOString();
     s.updated_by_admin = true;
@@ -779,6 +833,18 @@ class SupabaseDataService {
     return 'Email di recupero inviata! Controlla la tua casella di posta.';
   }
 
+  onPasswordRecovery(callback) {
+    this.client.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') callback();
+    });
+  }
+
+  async updatePassword(newPassword) {
+    if (!newPassword || newPassword.length < 6) throw new Error('La password deve avere almeno 6 caratteri.');
+    const { error } = await this.client.auth.updateUser({ password: newPassword });
+    if (error) throw new Error(error.message);
+  }
+
   async getLastUserShift(userId) {
     const { data, error } = await this.client
       .from('shifts')
@@ -857,7 +923,7 @@ class SupabaseDataService {
       .single();
     if (error) {
       if (error.message.toLowerCase().includes('row-level security')) {
-        throw new Error('Turno non modificabile (oltre 31 giorni).');
+        throw new Error('Turno non modificabile (mese già pagato oppure oltre 31 giorni).');
       }
       throw new Error(error.message);
     }
@@ -982,6 +1048,15 @@ class SupabaseDataService {
     return data || [];
   }
 
+  async getYearPaymentsAll(year) {
+    const { data, error } = await this.client
+      .from('monthly_payments')
+      .select('*')
+      .like('year_month', `${year}-%`);
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
   async getUserMonthPayment(userId, year, monthIndex) {
     const ym = window.TimeUtils.yearMonthKey(year, monthIndex);
     const { data, error } = await this.client
@@ -1080,6 +1155,15 @@ class SupabaseDataService {
       .upsert(rows, { onConflict: 'user_id,work_date' });
     if (error) throw new Error(error.message);
     return rows.length;
+  }
+
+  async getCoworkersRange(startISO, endISO) {
+    const { data, error } = await this.client.rpc('get_coworkers_range', {
+      p_start: startISO,
+      p_end: endISO
+    });
+    if (error) throw new Error(error.message);
+    return data || [];
   }
 
   async getPendingExtraShifts() {

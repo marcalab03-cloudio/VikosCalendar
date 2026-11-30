@@ -205,6 +205,13 @@ async function initApp() {
   window.addEventListener('online', updateOnlineStatus);
   window.addEventListener('offline', updateOnlineStatus);
 
+  // Gestisce il ritorno dal link email "Password dimenticata" di Supabase
+  db.onPasswordRecovery(() => {
+    $('recovery-error').classList.add('hidden');
+    $('recovery-form').reset();
+    openModal('recovery-modal');
+  });
+
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
@@ -263,7 +270,7 @@ async function enterApp(user) {
     $('emp-nav').classList.toggle('admin-nav-3', isSuper);
     $('nav-emp-schedule').classList.toggle('hidden', !isSuper);
     switchEmployeeTab('mine');
-    await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth()]);
+    await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth(), checkNewScheduledShifts()]);
     if (isSuper) {
       // Monta subito l'alert straordinari visibile anche al Super
       const superMount = $('super-schedule-mount');
@@ -278,6 +285,53 @@ async function enterApp(user) {
 // ============================================================================
 // VISTA DIPENDENTE
 // ============================================================================
+function getSchedSignature(list) {
+  return list
+    .map((sc) => `${sc.work_date}:${sc.lunch ? (sc.lunch_start || '10:00') : '-'}:${sc.dinner ? (sc.dinner_start || '18:30') : '-'}`)
+    .sort();
+}
+
+async function checkNewScheduledShifts() {
+  const banner = $('emp-new-shifts-banner');
+  const todayISO = TU.todayISO();
+  const future = new Date();
+  future.setDate(future.getDate() + 21);
+  const endISO = TU.toDateISO(future);
+
+  const upcoming = await db.getUserScheduledRange(state.user.id, todayISO, endISO);
+  const sigKey = `vikos_seen_sched_${state.user.id}`;
+  const currentSigs = getSchedSignature(upcoming);
+
+  if (currentSigs.length === 0) {
+    banner.classList.add('hidden');
+    return;
+  }
+
+  const savedRaw = localStorage.getItem(sigKey);
+  const savedSet = new Set(savedRaw ? JSON.parse(savedRaw) : []);
+  const newItems = upcoming.filter((sc) => {
+    const sig = `${sc.work_date}:${sc.lunch ? (sc.lunch_start || '10:00') : '-'}:${sc.dinner ? (sc.dinner_start || '18:30') : '-'}`;
+    return !savedSet.has(sig);
+  });
+
+  if (newItems.length > 0) {
+    const datesPreview = newItems
+      .sort((a, b) => a.work_date.localeCompare(b.work_date))
+      .slice(0, 5)
+      .map((x) => formatDayLabel(x.work_date))
+      .join(', ');
+    const extraMore = newItems.length > 5 ? ` (+ altri ${newItems.length - 5})` : '';
+    $('emp-new-shifts-text').innerHTML = `
+      <strong>🆕 ${newItems.length === 1 ? 'Nuovo turno pubblicato per te!' : `${newItems.length} nuovi turni pubblicati per te!`}</strong>
+      <div class="small-text">${datesPreview}${extraMore}</div>
+    `;
+    banner.dataset.currentSigs = JSON.stringify(currentSigs);
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
 async function renderTodayHero(keepIndex = false) {
   const todayISO = TU.todayISO();
   const now = new Date();
@@ -286,16 +340,23 @@ async function renderTodayHero(keepIndex = false) {
   const monday = TU.getMondayOfWeek(now);
   const weekDays = TU.getWeekDays(monday);
 
-  const [recentSched, recentShifts, recentNotices, weekNotices] = await Promise.all([
+  const [recentSched, recentShifts, recentNotices, weekNotices, recentCoworkers] = await Promise.all([
     db.getUserScheduledRange(state.user.id, start30ISO, todayISO),
     db.getUserShiftsRange(state.user.id, start30ISO, todayISO),
     db.getNoticesRange(start30ISO, todayISO),
-    db.getNoticesRange(weekDays[0], weekDays[6])
+    db.getNoticesRange(weekDays[0], weekDays[6]),
+    db.getCoworkersRange(start30ISO, todayISO)
   ]);
 
   const schedMap = new Map(recentSched.map((sc) => [sc.work_date, sc]));
   const shiftMap = new Map(recentShifts.map((s) => [s.work_date, s]));
   const noticeMap = new Map(recentNotices.map((n) => [n.work_date, n.message]));
+  const cowByDate = new Map();
+  for (const cw of recentCoworkers) {
+    if (cw.user_id === state.user.id) continue;
+    if (!cowByDate.has(cw.work_date)) cowByDate.set(cw.work_date, []);
+    cowByDate.get(cw.work_date).push(cw);
+  }
 
   // Costruisce la lista unica delle date (Oggi sempre prima + ultimi 6 turni pianificati o lavorati)
   const dateSet = new Set([todayISO]);
@@ -315,11 +376,13 @@ async function renderTodayHero(keepIndex = false) {
     const sc = schedMap.get(iso) || null;
     const sh = shiftMap.get(iso) || null;
     const dayNotice = sc && noticeMap.get(iso) ? { work_date: iso, message: noticeMap.get(iso) } : null;
+    const coworkers = sc ? (cowByDate.get(iso) || []) : [];
     return {
       dateISO: iso,
       sched: sc,
       shift: sh,
       dayNotice,
+      coworkers,
       weekNotices: relevantWeekNotices
     };
   });
@@ -392,6 +455,15 @@ function drawCurrentHeroCard() {
     slotsEl.innerHTML = pills.join('');
   } else {
     slotsEl.innerHTML = '<div class="hero-slot-pill">🎉 Nessun turno in programma</div>';
+  }
+
+  const cowEl = $('today-hero-coworkers');
+  if (ctx.sched && ctx.coworkers && ctx.coworkers.length > 0) {
+    const names = ctx.coworkers.map((c) => `${escapeHtml(c.full_name.split(' ')[0])} (${c.department})`).join(', ');
+    cowEl.innerHTML = `👥 <strong>Con te in turno:</strong> ${names}`;
+    cowEl.classList.remove('hidden');
+  } else {
+    cowEl.classList.add('hidden');
   }
 
   const hoursBtn = $('btn-hero-hours');
@@ -469,12 +541,19 @@ async function renderEmployeeWeek() {
   const days = TU.getWeekDays(state.empWeekMonday);
   $('emp-week-label').textContent = formatWeekRangeLabel(state.empWeekMonday);
 
-  const [scheduled, notices] = await Promise.all([
+  const [scheduled, notices, coworkers] = await Promise.all([
     db.getUserScheduledRange(state.user.id, days[0], days[6]),
-    db.getNoticesRange(days[0], days[6])
+    db.getNoticesRange(days[0], days[6]),
+    db.getCoworkersRange(days[0], days[6])
   ]);
   const schedMap = new Map(scheduled.map((sc) => [sc.work_date, sc]));
   const noticeMap = new Map(notices.map((n) => [n.work_date, n.message]));
+  const cowByDate = new Map();
+  for (const cw of coworkers) {
+    if (cw.user_id === state.user.id) continue;
+    if (!cowByDate.has(cw.work_date)) cowByDate.set(cw.work_date, []);
+    cowByDate.get(cw.work_date).push(cw.full_name.split(' ')[0]);
+  }
   const todayISO = TU.todayISO();
 
   const grid = $('emp-week-grid');
@@ -510,10 +589,16 @@ async function renderEmployeeWeek() {
       slotsHtml = `<div class="emp-week-slots">${pills.join('')}</div>`;
     }
 
+    const dayCows = sc ? (cowByDate.get(iso) || []) : [];
+    const cowHtml = dayCows.length > 0
+      ? `<div class="week-coworkers">👥 ${escapeHtml(dayCows.join(', '))}</div>`
+      : '';
+
     cell.innerHTML = `
       <div class="emp-week-day">${dayShort}</div>
       <div class="emp-week-date">${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}</div>
       ${slotsHtml}
+      ${cowHtml}
     `;
 
     // Se è oggi o ieri, cliccando apre subito l'inserimento (regolare se in turno, straordinario se era di riposo!)
@@ -872,6 +957,7 @@ async function renderAdminSummary() {
   state.admMonthPayments = payments;
 
   const deptFilter = $('adm-dept-filter').value;
+  const payFilter = $('adm-pay-filter').value;
   const shiftsByUser = new Map();
   for (const s of shifts) {
     if (!shiftsByUser.has(s.user_id)) shiftsByUser.set(s.user_id, []);
@@ -889,8 +975,11 @@ async function renderAdminSummary() {
   const filtered = employees.filter((emp) => {
     if (deptFilter !== 'all' && emp.department !== deptFilter) return false;
     const empShifts = shiftsByUser.get(emp.id) || [];
-    // Mostra sempre i dipendenti attivi; mostra gli archiviati solo se hanno ore in quel mese
-    return emp.is_active || empShifts.length > 0;
+    if (!emp.is_active && empShifts.length === 0) return false;
+    const isPaid = Boolean(paymentByUser.get(emp.id)?.is_paid);
+    if (payFilter === 'unpaid' && (isPaid || empShifts.length === 0)) return false;
+    if (payFilter === 'paid' && !isPaid) return false;
+    return true;
   });
 
   if (filtered.length === 0) {
@@ -943,7 +1032,7 @@ async function renderAdminSummary() {
           ${payBadge}
           ${warnBadge}
           ${notesBadge}
-          ${emp.is_active ? '' : '<span class="badge badge-archived">Archiviato</span>'}
+          ${emp.is_active ? '' : '<span class="badge badge-archived">Ex dipendente</span>'}
         </div>
         <div class="summary-meta">
           Paga: <strong>${TU.formatEur(emp.hourly_rate)}/h</strong> • ${empShifts.length} giorni${extraMeta.length ? ' • ' + extraMeta.join(' • ') : ''}
@@ -1149,9 +1238,10 @@ function updatePaymentNetPreview() {
 async function renderAdminAnnual() {
   $('adm-year-label').textContent = `Anno ${state.annYear}`;
 
-  const [employees, shifts] = await Promise.all([
+  const [employees, shifts, yearPayments] = await Promise.all([
     db.getAllEmployees(),
-    db.getYearShiftsAll(state.annYear)
+    db.getYearShiftsAll(state.annYear),
+    db.getYearPaymentsAll(state.annYear)
   ]);
 
   const deptFilter = $('ann-dept-filter').value;
@@ -1206,6 +1296,27 @@ async function renderAdminAnnual() {
     ea.hours += h;
     ea.euro += eur;
     ea.monthsSet.add(monthIndex);
+  }
+
+  // Includi anche le Mance salvate nei pagamenti mensili (così Annuale e Mensile tornano al centesimo!)
+  for (const p of yearPayments) {
+    const bon = Number(p.bonus_eur || 0);
+    if (bon <= 0) continue;
+    const emp = empMap.get(p.user_id);
+    if (!emp) continue;
+    if (deptFilter !== 'all' && emp.department !== deptFilter) continue;
+    const monthIndex = Number(p.year_month.split('-')[1]) - 1;
+    if (monthIndex < 0 || monthIndex > 11) continue;
+
+    yearEuro += bon;
+    const mObj = monthsData[monthIndex];
+    mObj.euro += bon;
+    if (!mObj.byEmp.has(emp.id)) mObj.byEmp.set(emp.id, { emp, hours: 0, euro: 0 });
+    mObj.byEmp.get(emp.id).euro += bon;
+
+    if (!empAnnual.has(emp.id)) empAnnual.set(emp.id, { emp, hours: 0, euro: 0, monthsSet: new Set() });
+    empAnnual.get(emp.id).euro += bon;
+    empAnnual.get(emp.id).monthsSet.add(monthIndex);
   }
 
   const activeMonthsCount = monthsData.filter((m) => m.hours > 0).length;
@@ -1362,14 +1473,14 @@ async function renderAdminEmployees() {
           ${escapeHtml(emp.full_name)}
           ${deptBadge(emp.department)}
           ${emp.role === 'super' ? '<span class="badge badge-super">⭐ Super</span>' : ''}
-          ${emp.is_active ? '' : '<span class="badge badge-archived">Archiviato</span>'}
+          ${emp.is_active ? '' : '<span class="badge badge-archived">Ex dipendente</span>'}
         </div>
         <div class="muted small-text">${escapeHtml(emp.email)} • Paga oraria: <strong>${TU.formatEur(emp.hourly_rate)}/h</strong></div>
       </div>
       <div class="btn-row">
         <button type="button" class="btn btn-secondary btn-sm" data-edit-emp="${emp.id}">Modifica</button>
         <button type="button" class="btn ${emp.is_active ? 'btn-danger' : 'btn-primary'} btn-sm" data-toggle-emp="${emp.id}" data-next-active="${!emp.is_active}">
-          ${emp.is_active ? 'Archivia' : 'Riattiva'}
+          ${emp.is_active ? 'Disattiva' : 'Riattiva'}
         </button>
       </div>
     `;
@@ -1388,6 +1499,7 @@ function openShiftModal(target) {
   const isExtraMode = Boolean(target.isExtraRequest);
   $('shift-extra-banner').classList.toggle('hidden', !isExtraMode);
   $('shift-date-picker-row').classList.toggle('hidden', !isExtraMode);
+  $('shift-overwrite-warn').classList.add('hidden');
 
   if (isExtraMode) {
     const todayISO = TU.todayISO();
@@ -1586,6 +1698,40 @@ function bindEvents() {
     showAuthView();
   });
 
+  // Notifica nuovi turni: segna come letti
+  $('btn-dismiss-new-shifts').addEventListener('click', () => {
+    const banner = $('emp-new-shifts-banner');
+    const sigs = banner.dataset.currentSigs;
+    if (sigs && state.user) {
+      localStorage.setItem(`vikos_seen_sched_${state.user.id}`, sigs);
+    }
+    banner.classList.add('hidden');
+  });
+
+  // Imposta nuova password dopo link recupero email
+  $('recovery-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('recovery-error');
+    errEl.classList.add('hidden');
+    const p1 = $('recovery-new-pass').value;
+    const p2 = $('recovery-confirm-pass').value;
+    if (p1 !== p2) {
+      errEl.textContent = 'Le due password non coincidono.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    await withLoading($('btn-save-recovery'), 'Aggiorno...', async () => {
+      try {
+        await db.updatePassword(p1);
+        closeModal('recovery-modal');
+        showToast('Password aggiornata con successo!');
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    });
+  });
+
   // Dipendente: Hero Card (bottoni + swipe ⬆️⬇️ ultimi 7 turni, ➡️ orari, ⬅️ avvisi)
   $('btn-hero-hours').addEventListener('click', openTodayHoursAction);
   $('btn-hero-notices').addEventListener('click', openTodayNoticesModal);
@@ -1618,7 +1764,7 @@ function bindEvents() {
   // Dipendente: switch tra "I miei turni", "Annuale" e (se Super) "Pianifica Turni"
   $('nav-emp-mine').addEventListener('click', async () => {
     switchEmployeeTab('mine');
-    await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth()]);
+    await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth(), checkNewScheduledShifts()]);
   });
 
   $('nav-emp-annual').addEventListener('click', async () => {
@@ -1673,22 +1819,48 @@ function bindEvents() {
     renderEmployeeMonth();
   });
 
-  $('btn-extra-shift').addEventListener('click', () => {
+  async function checkExtraDateOverwrite(dateISO) {
+    if (!state.shiftTarget || !dateISO) return;
+    state.shiftTarget.workDate = dateISO;
+    const found = await db.getUserShiftsRange(state.user.id, dateISO, dateISO);
+    const existing = found[0] || null;
+    $('shift-overwrite-warn').classList.toggle('hidden', !existing);
+    if (existing) {
+      const hasL = Boolean(existing.lunch_start && existing.lunch_end);
+      const hasD = Boolean(existing.dinner_start && existing.dinner_end);
+      $('chk-lunch').checked = hasL;
+      $('lunch-times').classList.toggle('hidden', !hasL);
+      if (hasL) {
+        $('lunch-start').value = TU.formatTimeShort(existing.lunch_start);
+        syncEndSelectOptions('lunch', TU.formatTimeShort(existing.lunch_end));
+      }
+      $('chk-dinner').checked = hasD;
+      $('dinner-times').classList.toggle('hidden', !hasD);
+      if (hasD) {
+        $('dinner-start').value = TU.formatTimeShort(existing.dinner_start);
+        syncEndSelectOptions('dinner', TU.formatTimeShort(existing.dinner_end));
+      }
+      $('shift-notes').value = existing.notes || '';
+      updateShiftPreview();
+    }
+  }
+
+  $('btn-extra-shift').addEventListener('click', async () => {
+    const todayISO = TU.todayISO();
     openShiftModal({
       userId: state.user.id,
       empName: state.user.full_name,
-      workDate: TU.todayISO(),
+      workDate: todayISO,
       rate: Number(state.user.hourly_rate || 0),
       isAdminOverride: false,
       isExtraRequest: true,
       existingShift: null
     });
+    await checkExtraDateOverwrite(todayISO);
   });
 
   $('shift-extra-date').addEventListener('change', () => {
-    if (state.shiftTarget) {
-      state.shiftTarget.workDate = $('shift-extra-date').value;
-    }
+    checkExtraDateOverwrite($('shift-extra-date').value);
   });
 
   // Aggiungi il secondo turno non pianificato come straordinario
@@ -1964,6 +2136,7 @@ function bindEvents() {
     renderAdminSummary();
   });
   $('adm-dept-filter').addEventListener('change', renderAdminSummary);
+  $('adm-pay-filter').addEventListener('change', renderAdminSummary);
 
   // Admin: aggiungi/modifica turno per data scelta nel dettaglio dipendente
   $('btn-admin-add-shift').addEventListener('click', async () => {

@@ -141,7 +141,53 @@ begin
 end;
 $$;
 
+-- Controlla se un mese è già stato segnato come PAGATO per un dipendente
+create or replace function public.is_month_paid(p_user_id uuid, p_work_date date)
+returns boolean
+language sql
+security definer
+stable
+as $$
+  select exists (
+    select 1 from public.monthly_payments
+    where user_id = p_user_id
+      and year_month = to_char(p_work_date, 'YYYY-MM')
+      and is_paid = true
+  );
+$$;
+
+-- Restituisce solo nome/reparto dei colleghi in turno nella settimana (nessuna paga/email)
+create or replace function public.get_coworkers_range(p_start date, p_end date)
+returns table (
+  work_date date,
+  user_id uuid,
+  full_name text,
+  department text,
+  lunch boolean,
+  dinner boolean
+)
+language plpgsql
+security definer
+stable
+as $$
+begin
+  if not public.is_active_user() then
+    raise exception 'Non autorizzato';
+  end if;
+  return query
+    select sc.work_date, sc.user_id, p.full_name, p.department, sc.lunch, sc.dinner
+    from public.scheduled_shifts sc
+    join public.profiles p on p.id = sc.user_id
+    where sc.work_date >= p_start
+      and sc.work_date <= p_end
+      and (sc.lunch = true or sc.dinner = true)
+      and p.is_active = true
+    order by sc.work_date, p.full_name;
+end;
+$$;
+
 -- Restituisce gli straordinari e le modifiche tardive (>5gg) in attesa di conferma
+-- Nota: un Super NON vede i propri turni in attesa (solo l'Admin può approvarli!)
 drop function if exists public.get_pending_extra_shifts();
 create or replace function public.get_pending_extra_shifts()
 returns table (
@@ -175,19 +221,29 @@ begin
     from public.shifts s
     join public.profiles p on p.id = s.user_id
     where s.status = 'pending_approval'
+      and (public.is_admin() or s.user_id <> auth.uid())
     order by s.work_date desc;
 end;
 $$;
 
--- Approva o rifiuta uno straordinario (accessibile ad Admin e Super)
+-- Approva o rifiuta uno straordinario / modifica >5gg (un Super NON può auto-approvarsi!)
 create or replace function public.review_extra_shift(p_shift_id uuid, p_approve boolean)
 returns void
 language plpgsql
 security definer
 as $$
+declare
+  target_uid uuid;
 begin
   if not public.is_scheduler() then
     raise exception 'Non autorizzato';
+  end if;
+  select user_id into target_uid from public.shifts where id = p_shift_id;
+  if target_uid is null then
+    raise exception 'Turno non trovato';
+  end if;
+  if not public.is_admin() and target_uid = auth.uid() then
+    raise exception 'Non puoi approvare un tuo turno: deve confermarlo il Capo';
   end if;
   update public.shifts
   set status = case when p_approve then 'approved' else 'rejected' end,
@@ -390,37 +446,41 @@ for select using (
   or public.is_admin()
 );
 
--- Dipendente attivo può inserire i propri turni (ultimi 31 giorni; oltre 5 giorni scatta alert automatico)
+-- Dipendente attivo può inserire i propri turni (ultimi 31 giorni, se il mese NON è già pagato)
 drop policy if exists "shifts_employee_insert" on public.shifts;
 create policy "shifts_employee_insert" on public.shifts
 for insert with check (
   user_id = auth.uid()
   and public.is_active_user()
+  and not public.is_month_paid(auth.uid(), work_date)
   and work_date >= ((now() at time zone 'Europe/Rome')::date - 31)
   and work_date <= ((now() at time zone 'Europe/Rome')::date)
 );
 
--- Dipendente attivo può modificare i propri turni (oltre 5 giorni scatta alert automatico)
+-- Dipendente attivo può modificare i propri turni (se il mese NON è già pagato)
 drop policy if exists "shifts_employee_update" on public.shifts;
 create policy "shifts_employee_update" on public.shifts
 for update using (
   user_id = auth.uid()
   and public.is_active_user()
+  and not public.is_month_paid(auth.uid(), work_date)
   and work_date >= ((now() at time zone 'Europe/Rome')::date - 31)
   and work_date <= ((now() at time zone 'Europe/Rome')::date)
 ) with check (
   user_id = auth.uid()
   and public.is_active_user()
+  and not public.is_month_paid(auth.uid(), work_date)
   and work_date >= ((now() at time zone 'Europe/Rome')::date - 31)
   and work_date <= ((now() at time zone 'Europe/Rome')::date)
 );
 
--- Dipendente attivo può eliminare i propri turni entro 5 giorni
+-- Dipendente attivo può eliminare i propri turni entro 5 giorni (se il mese NON è già pagato)
 drop policy if exists "shifts_employee_delete" on public.shifts;
 create policy "shifts_employee_delete" on public.shifts
 for delete using (
   user_id = auth.uid()
   and public.is_active_user()
+  and not public.is_month_paid(auth.uid(), work_date)
   and work_date >= ((now() at time zone 'Europe/Rome')::date - 5)
   and work_date <= ((now() at time zone 'Europe/Rome')::date)
 );
