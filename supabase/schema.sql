@@ -355,7 +355,9 @@ begin
   end if;
 
   -- Fotografa la paga oraria del dipendente al momento dell'inserimento
-  if tg_op = 'INSERT' or new.hourly_rate_snapshot is null or new.hourly_rate_snapshot = 0 then
+  -- (se l'admin passa esplicitamente una paga diversa, la rispetta!)
+  if (tg_op = 'INSERT' and (new.hourly_rate_snapshot is null or new.hourly_rate_snapshot = 0))
+     or (not caller_admin and (new.hourly_rate_snapshot is null or new.hourly_rate_snapshot = 0)) then
     select hourly_rate into emp_rate from public.profiles where id = new.user_id;
     new.hourly_rate_snapshot := coalesce(emp_rate, 0);
   end if;
@@ -502,7 +504,19 @@ for select using (
 drop policy if exists "scheduled_admin_all" on public.scheduled_shifts;
 drop policy if exists "scheduled_scheduler_all" on public.scheduled_shifts;
 create policy "scheduled_scheduler_all" on public.scheduled_shifts
-for all using (public.is_scheduler()) with check (public.is_scheduler());
+for all using (
+  public.is_admin()
+  or (
+    public.is_scheduler()
+    and (user_id <> auth.uid() or work_date >= (now() at time zone 'Europe/Rome')::date)
+  )
+) with check (
+  public.is_admin()
+  or (
+    public.is_scheduler()
+    and (user_id <> auth.uid() or work_date >= (now() at time zone 'Europe/Rome')::date)
+  )
+);
 
 -- DAY NOTICES (Avvisi giornalieri del Capo/Super):
 -- Admin/Super vedono e gestiscono tutto; il dipendente vede SOLO gli avvisi dei giorni in cui lavora

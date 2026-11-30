@@ -249,36 +249,40 @@ async function enterApp(user) {
 
   const schedTabEl = $('admin-schedule-tab');
   const pendingAlertsEl = $('admin-pending-alerts');
-  if (user.role === 'admin') {
-    // Riporta alert e foglio turni dentro admin-view se erano stati spostati nella vista Super
-    const adminView = $('admin-view');
-    const adminNav = adminView.querySelector('.admin-nav');
-    if (pendingAlertsEl.parentElement !== adminView) {
-      adminView.insertAdjacentElement('afterbegin', pendingAlertsEl);
-    }
-    if (schedTabEl.parentElement !== adminView) {
-      adminNav.insertAdjacentElement('afterend', schedTabEl);
-    }
-    $('employee-view').classList.add('hidden');
-    $('admin-view').classList.remove('hidden');
-    switchAdminTab('summary');
-    await Promise.all([renderPendingAlerts(), renderAdminSummary()]);
-  } else {
-    $('admin-view').classList.add('hidden');
-    $('employee-view').classList.remove('hidden');
-    const isSuper = user.role === 'super';
-    $('emp-nav').classList.toggle('admin-nav-3', isSuper);
-    $('nav-emp-schedule').classList.toggle('hidden', !isSuper);
-    switchEmployeeTab('mine');
-    await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth(), checkNewScheduledShifts()]);
-    if (isSuper) {
-      // Monta subito l'alert straordinari visibile anche al Super
-      const superMount = $('super-schedule-mount');
-      if (pendingAlertsEl.parentElement !== superMount) {
-        superMount.insertAdjacentElement('afterbegin', pendingAlertsEl);
+  try {
+    if (user.role === 'admin') {
+      // Riporta alert e foglio turni dentro admin-view se erano stati spostati nella vista Super
+      const adminView = $('admin-view');
+      const adminNav = adminView.querySelector('.admin-nav');
+      if (pendingAlertsEl.parentElement !== adminView) {
+        adminView.insertAdjacentElement('afterbegin', pendingAlertsEl);
       }
-      await renderPendingAlerts();
+      if (schedTabEl.parentElement !== adminView) {
+        adminNav.insertAdjacentElement('afterend', schedTabEl);
+      }
+      $('employee-view').classList.add('hidden');
+      $('admin-view').classList.remove('hidden');
+      switchAdminTab('summary');
+      await Promise.all([renderPendingAlerts(), renderAdminSummary()]);
+    } else {
+      $('admin-view').classList.add('hidden');
+      $('employee-view').classList.remove('hidden');
+      const isSuper = user.role === 'super';
+      $('emp-nav').classList.toggle('admin-nav-3', isSuper);
+      $('nav-emp-schedule').classList.toggle('hidden', !isSuper);
+      switchEmployeeTab('mine');
+      await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth(), checkNewScheduledShifts()]);
+      if (isSuper) {
+        // Monta subito l'alert straordinari visibile anche al Super
+        const superMount = $('super-schedule-mount');
+        if (pendingAlertsEl.parentElement !== superMount) {
+          superMount.insertAdjacentElement('afterbegin', pendingAlertsEl);
+        }
+        await renderPendingAlerts();
+      }
     }
+  } catch (err) {
+    showToast('Errore nel caricamento dati: ' + (err?.message || 'controlla la connessione'));
   }
 }
 
@@ -763,11 +767,8 @@ async function renderEmployeeAnnual() {
         <div class="summary-total-h">${md.hours.toFixed(2)} ore</div>
       </div>
     `;
-    row.addEventListener('click', async () => {
-      state.empYear = state.empAnnYear;
-      state.empMonth = m;
-      switchEmployeeTab('mine');
-      await renderEmployeeMonth();
+    row.addEventListener('click', () => {
+      openEmployeeMonthDetailModal(state.empAnnYear, m);
     });
     listEl.appendChild(row);
   }
@@ -779,6 +780,51 @@ async function renderEmployeeAnnual() {
   $('emp-ann-hours').textContent = `${totH.toFixed(2)} h`;
   $('emp-ann-earn').textContent = TU.formatEur(totEur);
   $('emp-ann-months').textContent = String(workedMonths);
+}
+
+async function openEmployeeMonthDetailModal(year, monthIndex) {
+  $('emp-md-title').textContent = `Turni di ${formatMonthTitle(year, monthIndex)}`;
+  const shifts = await db.getUserShifts(state.user.id, year, monthIndex);
+  const listEl = $('emp-md-list');
+  listEl.innerHTML = '';
+
+  let totH = 0;
+  let totEur = 0;
+  for (const s of shifts) {
+    const h = Number(s.total_hours || 0);
+    const rate = Number(s.hourly_rate_snapshot || state.user.hourly_rate || 0);
+    if (isShiftApproved(s)) {
+      totH += h;
+      totEur += h * rate;
+    }
+    const parts = [];
+    if (s.lunch_start && s.lunch_end) parts.push(`☀️ ${TU.formatTimeShort(s.lunch_start)}–${TU.formatTimeShort(s.lunch_end)}`);
+    if (s.dinner_start && s.dinner_end) parts.push(`🌙 ${TU.formatTimeShort(s.dinner_start)}–${TU.formatTimeShort(s.dinner_end)}`);
+    if (s.notes) parts.push(`📝 ${escapeHtml(s.notes)}`);
+
+    const statusTag = s.status === 'pending_approval'
+      ? '<span class="badge badge-pending">⏳ In attesa</span>'
+      : s.status === 'rejected'
+        ? '<span class="badge badge-rejected">❌ Non approvato</span>'
+        : '';
+
+    const row = document.createElement('div');
+    row.className = 'day-row has-shift';
+    row.innerHTML = `
+      <div class="day-main">
+        <div class="day-title">${formatDayLabel(s.work_date)} ${statusTag}</div>
+        <div class="day-shifts-text">${parts.join(' • ')}</div>
+      </div>
+      <div class="day-right">
+        <div class="day-hours">${h.toFixed(2)} h</div>
+        <div class="day-earn">${isShiftApproved(s) ? TU.formatEur(h * rate) : '—'}</div>
+      </div>
+    `;
+    listEl.appendChild(row);
+  }
+
+  $('emp-md-sub').textContent = `Totale confermato: ${totH.toFixed(2)} ore — ${TU.formatEur(totEur)}`;
+  openModal('emp-month-detail-modal');
 }
 
 // ============================================================================
@@ -1566,6 +1612,15 @@ function openShiftModal(target) {
   $('shift-notes').value = s?.notes || '';
   $('btn-delete-shift').classList.toggle('hidden', !s || Boolean(target.isTemplateOnly));
 
+  // Campo paga oraria del singolo turno (visibile solo al Capo)
+  const adminRateRow = $('shift-admin-rate-row');
+  if (target.isAdminOverride) {
+    adminRateRow.classList.remove('hidden');
+    $('shift-admin-rate').value = Number(target.rate || 0);
+  } else {
+    adminRateRow.classList.add('hidden');
+  }
+
   const auditEl = $('shift-audit-info');
   if (s && s.updated_at && !target.isTemplateOnly) {
     auditEl.textContent = `Ultimo salvataggio: ${TU.formatDateTimeShort(s.updated_at)}${s.updated_by_admin ? ' (modificato dal Capo)' : ''}`;
@@ -1582,30 +1637,34 @@ function updateShiftPreview() {
   if (!state.shiftTarget) return;
   const lunchOn = $('chk-lunch').checked;
   const dinnerOn = $('chk-dinner').checked;
-  const lunchStart = lunchOn ? $('lunch-start').value : null;
-  const lunchEnd = lunchOn ? $('lunch-end').value : null;
-  const dinnerStart = dinnerOn ? $('dinner-start').value : null;
-  const dinnerEnd = dinnerOn ? $('dinner-end').value : null;
 
-  const lunchPending = lunchOn && lunchStart === lunchEnd;
-  const dinnerPending = dinnerOn && dinnerStart === dinnerEnd;
-  if (lunchPending || dinnerPending) {
+  // Considera compilato un turno solo se l'utente ha scelto una fine diversa dall'inizio
+  const lunchFilled = lunchOn && $('lunch-start').value !== $('lunch-end').value;
+  const dinnerFilled = dinnerOn && $('dinner-start').value !== $('dinner-end').value;
+
+  if (!lunchFilled && !dinnerFilled) {
     $('shift-preview').innerHTML = '<span class="muted">Seleziona l\'orario di fine per calcolare ore e guadagno</span>';
     return;
   }
 
-  const err = (lunchOn || dinnerOn)
-    ? TU.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd })
-    : null;
+  const lunchStart = lunchFilled ? $('lunch-start').value : null;
+  const lunchEnd = lunchFilled ? $('lunch-end').value : null;
+  const dinnerStart = dinnerFilled ? $('dinner-start').value : null;
+  const dinnerEnd = dinnerFilled ? $('dinner-end').value : null;
+
+  const err = TU.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
   if (err) {
     $('shift-preview').innerHTML = `<span style="color:var(--danger);font-weight:600;">⚠️ ${escapeHtml(err)}</span>`;
     return;
   }
 
-  const lunchH = lunchOn ? TU.calcIntervalHours(lunchStart, lunchEnd, false) : 0;
-  const dinnerH = dinnerOn ? TU.calcIntervalHours(dinnerStart, dinnerEnd, true) : 0;
+  const lunchH = lunchFilled ? TU.calcIntervalHours(lunchStart, lunchEnd, false) : 0;
+  const dinnerH = dinnerFilled ? TU.calcIntervalHours(dinnerStart, dinnerEnd, true) : 0;
   const totalH = Math.round((lunchH + dinnerH) * 100) / 100;
-  const earn = totalH * Number(state.shiftTarget.rate || 0);
+  const effectiveRate = state.shiftTarget.isAdminOverride
+    ? Number($('shift-admin-rate').value || 0)
+    : Number(state.shiftTarget.rate || 0);
+  const earn = totalH * effectiveRate;
   $('shift-preview').innerHTML = `Totale turno: <strong>${totalH.toFixed(2)} ore</strong> — <strong>${TU.formatEur(earn)}</strong>`;
 }
 
@@ -1908,11 +1967,12 @@ function bindEvents() {
     syncEndSelectOptions('dinner');
     updateShiftPreview();
   });
-  ['lunch-end', 'dinner-end'].forEach((id) => {
+  ['lunch-end', 'dinner-end', 'shift-admin-rate'].forEach((id) => {
     $(id).addEventListener('change', updateShiftPreview);
+    $(id).addEventListener('input', updateShiftPreview);
   });
 
-  // Salva turno
+  // Salva turno (permette di salvare anche solo il Pranzo se la Cena non è ancora finita!)
   $('shift-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errEl = $('shift-error');
@@ -1920,10 +1980,13 @@ function bindEvents() {
 
     const lunchOn = $('chk-lunch').checked;
     const dinnerOn = $('chk-dinner').checked;
-    const lunchStart = lunchOn ? $('lunch-start').value : null;
-    const lunchEnd = lunchOn ? $('lunch-end').value : null;
-    const dinnerStart = dinnerOn ? $('dinner-start').value : null;
-    const dinnerEnd = dinnerOn ? $('dinner-end').value : null;
+    const lunchFilled = lunchOn && $('lunch-start').value !== $('lunch-end').value;
+    const dinnerFilled = dinnerOn && $('dinner-start').value !== $('dinner-end').value;
+
+    const lunchStart = lunchFilled ? $('lunch-start').value : null;
+    const lunchEnd = lunchFilled ? $('lunch-end').value : null;
+    const dinnerStart = dinnerFilled ? $('dinner-start').value : null;
+    const dinnerEnd = dinnerFilled ? $('dinner-end').value : null;
 
     const validationErr = TU.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
     if (validationErr) {
@@ -1931,6 +1994,8 @@ function bindEvents() {
       errEl.classList.remove('hidden');
       return;
     }
+
+    const rateOverride = state.shiftTarget.isAdminOverride ? $('shift-admin-rate').value : undefined;
 
     await withLoading($('btn-save-shift'), 'Salvataggio...', async () => {
       try {
@@ -1942,7 +2007,8 @@ function bindEvents() {
           dinnerStart,
           dinnerEnd,
           notes: $('shift-notes').value.trim(),
-          isAdminOverride: state.shiftTarget.isAdminOverride
+          isAdminOverride: state.shiftTarget.isAdminOverride,
+          rateOverride
         });
         closeModal('shift-modal');
         if (res?.status === 'pending_approval') {

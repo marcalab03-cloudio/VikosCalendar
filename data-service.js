@@ -416,7 +416,7 @@ class DemoDataService {
     return (db.payments || []).filter((p) => p.user_id === userId && p.year_month.startsWith(prefix));
   }
 
-  async upsertShift({ userId, workDate, lunchStart, lunchEnd, dinnerStart, dinnerEnd, notes, isAdminOverride }) {
+  async upsertShift({ userId, workDate, lunchStart, lunchEnd, dinnerStart, dinnerEnd, notes, isAdminOverride, rateOverride }) {
     const validationErr = window.TimeUtils.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
     if (validationErr) throw new Error(validationErr);
 
@@ -468,6 +468,9 @@ class DemoDataService {
       existing.notes = notes || '';
       existing.updated_at = nowIso;
       existing.updated_by_admin = Boolean(isAdminOverride);
+      if (isAdminOverride && rateOverride !== undefined && rateOverride !== null && rateOverride !== '') {
+        existing.hourly_rate_snapshot = Math.max(0, Number(rateOverride));
+      }
       if (!isAdminOverride) {
         existing.is_extra = isExtra;
         existing.is_late_edit = isLateEdit;
@@ -476,6 +479,9 @@ class DemoDataService {
         existing.status = 'approved';
       }
     } else {
+      const snapRate = (isAdminOverride && rateOverride !== undefined && rateOverride !== null && rateOverride !== '')
+        ? Math.max(0, Number(rateOverride))
+        : Number(profile.hourly_rate || 0);
       db.shifts.push({
         id: 's-' + Date.now(),
         user_id: userId,
@@ -485,7 +491,7 @@ class DemoDataService {
         dinner_start: dinnerStart || null,
         dinner_end: dinnerEnd || null,
         total_hours: totalHours,
-        hourly_rate_snapshot: Number(profile.hourly_rate || 0),
+        hourly_rate_snapshot: snapRate,
         notes: notes || '',
         is_extra: isExtra,
         is_late_edit: isLateEdit,
@@ -500,8 +506,8 @@ class DemoDataService {
 
   async deleteShift({ userId, workDate, isAdminOverride }) {
     const db = this._load();
-    if (!isAdminOverride && !window.TimeUtils.isEditableByEmployee(workDate)) {
-      throw new Error('Turno bloccato: solo il capo può eliminare questo turno.');
+    if (!isAdminOverride && window.TimeUtils.daysSince(workDate) > 5) {
+      throw new Error('Puoi eliminare un turno solo entro 5 giorni: chiedi al Capo.');
     }
     if (!isAdminOverride) {
       const ym = workDate.slice(0, 7);
@@ -643,6 +649,11 @@ class DemoDataService {
 
   async setScheduledShift({ userId, workDate, lunch, lunchStart, dinner, dinnerStart }) {
     const db = this._load();
+    const currentUid = localStorage.getItem(this.SESSION_KEY);
+    const currentUser = db.profiles.find((p) => p.id === currentUid);
+    if (currentUser?.role !== 'admin' && userId === currentUid && workDate < window.TimeUtils.todayISO()) {
+      throw new Error('Non puoi modificare i tuoi turni passati: può farlo solo il Capo.');
+    }
     db.scheduled_shifts = db.scheduled_shifts || [];
     const idx = db.scheduled_shifts.findIndex((sc) => sc.user_id === userId && sc.work_date === workDate);
     if (!lunch && !dinner) {
@@ -903,7 +914,7 @@ class SupabaseDataService {
     return data || [];
   }
 
-  async upsertShift({ userId, workDate, lunchStart, lunchEnd, dinnerStart, dinnerEnd, notes }) {
+  async upsertShift({ userId, workDate, lunchStart, lunchEnd, dinnerStart, dinnerEnd, notes, isAdminOverride, rateOverride }) {
     const validationErr = window.TimeUtils.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
     if (validationErr) throw new Error(validationErr);
 
@@ -916,6 +927,9 @@ class SupabaseDataService {
       dinner_end: dinnerEnd || null,
       notes: notes || ''
     };
+    if (isAdminOverride && rateOverride !== undefined && rateOverride !== null && rateOverride !== '') {
+      payload.hourly_rate_snapshot = Math.max(0, Number(rateOverride));
+    }
     const { data, error } = await this.client
       .from('shifts')
       .upsert(payload, { onConflict: 'user_id,work_date' })

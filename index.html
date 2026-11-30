@@ -495,6 +495,11 @@
 
         <button type="button" id="btn-add-missing-slot" class="link-btn hidden" style="text-align:left;"></button>
 
+        <label id="shift-admin-rate-row" class="field hidden">
+          <span>Paga oraria per questo turno (€/h — solo Capo)</span>
+          <input type="number" id="shift-admin-rate" step="0.50" min="0" />
+        </label>
+
         <label class="field">
           <span>Note (opzionale)</span>
           <input type="text" id="shift-notes" placeholder="es. evento privato, chiusura cucina..." maxlength="120" />
@@ -638,6 +643,27 @@
       <div class="modal-actions" style="margin-top:16px;">
         <div class="spacer"></div>
         <button type="button" class="btn btn-primary" data-close-modal="notice-modal">Ho capito</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE: STORICO TURNI DEL MESE (Dipendente, sola lettura)              -->
+  <!-- ====================================================================== -->
+  <div id="emp-month-detail-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="emp-md-title">Dettaglio mese</h3>
+          <div id="emp-md-sub" class="muted small-text"></div>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="emp-month-detail-modal">&times;</button>
+      </div>
+      <div id="emp-md-list" class="days-list"></div>
+      <div class="modal-actions" style="margin-top:14px;">
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-primary" data-close-modal="emp-month-detail-modal">Chiudi</button>
       </div>
     </div>
   </div>
