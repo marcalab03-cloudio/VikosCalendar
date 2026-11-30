@@ -1838,23 +1838,13 @@ function bindEvents() {
     });
   });
 
-  // Admin: Pianificazione settimanale (settimana prec/succ, salti rapidi, filtro, copia, toggle Pranzo/Cena)
+  // Admin: Pianificazione settimanale (settimana prec/succ, filtro, copia, toggle Pranzo/Cena)
   $('adm-prev-week').addEventListener('click', () => {
     state.admWeekMonday.setDate(state.admWeekMonday.getDate() - 7);
     renderAdminSchedule();
   });
   $('adm-next-week').addEventListener('click', () => {
     state.admWeekMonday.setDate(state.admWeekMonday.getDate() + 7);
-    renderAdminSchedule();
-  });
-  $('btn-this-week').addEventListener('click', () => {
-    state.admWeekMonday = TU.getMondayOfWeek(new Date());
-    renderAdminSchedule();
-  });
-  $('btn-next-week-jump').addEventListener('click', () => {
-    const next = TU.getMondayOfWeek(new Date());
-    next.setDate(next.getDate() + 7);
-    state.admWeekMonday = next;
     renderAdminSchedule();
   });
   $('sched-dept-filter').addEventListener('change', renderAdminSchedule);
