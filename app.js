@@ -1699,12 +1699,19 @@ function openShiftModal(target) {
 
   if (isExtraMode) {
     const todayISO = TU.todayISO();
-    const minD = new Date();
-    minD.setDate(minD.getDate() - 31);
-    const dateInput = $('shift-extra-date');
-    dateInput.max = todayISO;
-    dateInput.min = TU.toDateISO(minD);
-    dateInput.value = target.workDate || todayISO;
+    const yestISO = TU.yesterdayISO();
+    const dateSelect = $('shift-extra-date');
+    const opts = [];
+    const now = new Date();
+    for (let i = 0; i <= 31; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const iso = TU.toDateISO(d);
+      const prefix = iso === todayISO ? 'Oggi — ' : iso === yestISO ? 'Ieri — ' : '';
+      const lateTag = i > 5 ? ' (⚠️ >5gg)' : '';
+      opts.push(`<option value="${iso}">${prefix}${formatDayLabel(iso)}${lateTag}</option>`);
+    }
+    dateSelect.innerHTML = opts.join('');
+    dateSelect.value = target.workDate || todayISO;
     $('shift-modal-title').textContent = 'Richiesta Turno Straordinario';
     $('shift-modal-subtitle').textContent = 'Verrà inviato al Capo per approvazione manuale';
   } else {
