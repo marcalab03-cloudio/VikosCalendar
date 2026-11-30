@@ -512,22 +512,18 @@ function drawCurrentHeroCard() {
       hoursBtn.textContent = '⏱️ Inserisci orari';
     }
 
-    // Pulsante straordinario contestuale sulla Hero Card:
-    // - Pranzo + Cena già in turno -> nascosto
+    // Pulsante arancione sulla Hero Card SOLO sui mezzi turni:
     // - Solo Pranzo -> "⚡ Hai lavorato anche a Cena?"
     // - Solo Cena -> "⚡ Hai lavorato anche a Pranzo?"
-    // - Riposo -> "⚡ Inserisci turno straordinario"
-    if (ctx.sched && ctx.sched.lunch && ctx.sched.dinner) {
-      extraBtn.classList.add('hidden');
-    } else if (ctx.sched && ctx.sched.lunch && !ctx.sched.dinner) {
+    // - Riposo o Pranzo+Cena -> nascosto (sui giorni di riposo basta il normale "⏱️ Inserisci orari", che manda già l'alert!)
+    if (ctx.sched && ctx.sched.lunch && !ctx.sched.dinner) {
       extraBtn.textContent = '⚡ Hai lavorato anche a Cena?';
       extraBtn.classList.remove('hidden');
     } else if (ctx.sched && !ctx.sched.lunch && ctx.sched.dinner) {
       extraBtn.textContent = '⚡ Hai lavorato anche a Pranzo?';
       extraBtn.classList.remove('hidden');
     } else {
-      extraBtn.textContent = '⚡ Inserisci turno straordinario';
-      extraBtn.classList.remove('hidden');
+      extraBtn.classList.add('hidden');
     }
   }
 
