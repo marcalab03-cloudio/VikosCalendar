@@ -408,7 +408,7 @@ function drawCurrentHeroCard() {
   const dt = new Date(y, m - 1, d);
 
   const heroEl = $('emp-today-hero');
-  heroEl.classList.toggle('is-off', !ctx.sched);
+  heroEl.classList.toggle('is-off', !ctx.sched && !ctx.shift);
 
   $('today-hero-eyebrow').textContent = ctx.dateISO === todayISO
     ? 'OGGI'
@@ -455,6 +455,15 @@ function drawCurrentHeroCard() {
     }
     if (ctx.sched.dinner) {
       pills.push(`<div class="hero-slot-pill">🌙 Cena dalle ${TU.formatTimeShort(ctx.sched.dinner_start || '18:30')}</div>`);
+    }
+    slotsEl.innerHTML = pills.join('');
+  } else if (ctx.shift) {
+    const pills = [];
+    if (ctx.shift.lunch_start && ctx.shift.lunch_end) {
+      pills.push(`<div class="hero-slot-pill">☀️ Pranzo ${TU.formatTimeShort(ctx.shift.lunch_start)}–${TU.formatTimeShort(ctx.shift.lunch_end)}</div>`);
+    }
+    if (ctx.shift.dinner_start && ctx.shift.dinner_end) {
+      pills.push(`<div class="hero-slot-pill">🌙 Cena ${TU.formatTimeShort(ctx.shift.dinner_start)}–${TU.formatTimeShort(ctx.shift.dinner_end)}</div>`);
     }
     slotsEl.innerHTML = pills.join('');
   } else {
