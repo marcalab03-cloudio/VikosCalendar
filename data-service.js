@@ -876,6 +876,9 @@ class DemoDataService {
   }
 
   async setUnavailability({ userId, workDate, lunch, dinner, reason }) {
+    if (workDate < window.TimeUtils.todayISO()) {
+      throw new Error('Puoi segnalare indisponibilità solo da oggi in poi.');
+    }
     const db = this._load();
     db.unavailabilities = db.unavailabilities || [];
     const idx = db.unavailabilities.findIndex((u) => u.user_id === userId && u.work_date === workDate);
@@ -947,6 +950,14 @@ class SupabaseDataService {
   }
 
   async registerWithInvite(code, email, password) {
+    // 1. Verifica PRIMA che il codice invito esista e sia attivo (così un errore di battitura non brucia l'email!)
+    const { data: validCode, error: checkErr } = await this.client.rpc('check_invite_code', {
+      invite_code: code.trim().toUpperCase()
+    });
+    if (checkErr) throw new Error(checkErr.message);
+    if (!validCode) throw new Error('Codice invito non valido o già utilizzato.');
+
+    // 2. Crea l'account Auth
     const { data, error } = await this.client.auth.signUp({
       email: email.trim(),
       password

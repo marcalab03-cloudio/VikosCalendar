@@ -706,7 +706,7 @@ body {
   #btn-copy-cucina, #btn-copy-sala, .sched-stats-bar {
     display: none !important;
   }
-  #admin-view, #employee-view, #super-schedule-mount, #admin-schedule-tab {
+  #admin-view:not(.hidden), #employee-view:not(.hidden), #super-schedule-mount:not(.hidden), #admin-schedule-tab:not(.hidden) {
     display: block !important;
     max-width: 100% !important;
     padding: 0 !important;

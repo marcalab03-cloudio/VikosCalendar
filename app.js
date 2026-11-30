@@ -381,14 +381,15 @@ async function renderMissingShiftsBanner() {
   const startISO = TU.toDateISO(start);
   const yestISO = TU.toDateISO(yest);
 
-  const [pastSched, pastShifts, yearPays] = await Promise.all([
+  const [pastSched, pastShifts, yearPays, prevYearPays] = await Promise.all([
     db.getUserScheduledRange(state.user.id, startISO, yestISO),
     db.getUserShiftsRange(state.user.id, startISO, yestISO),
-    db.getUserYearPayments(state.user.id, now.getFullYear())
+    db.getUserYearPayments(state.user.id, now.getFullYear()),
+    now.getMonth() === 0 ? db.getUserYearPayments(state.user.id, now.getFullYear() - 1) : Promise.resolve([])
   ]);
 
   const loggedDates = new Set(pastShifts.map((s) => s.work_date));
-  const paidMonths = new Set(yearPays.filter((p) => p.is_paid).map((p) => p.year_month));
+  const paidMonths = new Set([...yearPays, ...prevYearPays].filter((p) => p.is_paid).map((p) => p.year_month));
 
   const missing = pastSched
     .filter((sc) => !loggedDates.has(sc.work_date) && !paidMonths.has(sc.work_date.slice(0, 7)))
@@ -416,17 +417,18 @@ async function renderTodayHero(keepIndex = false) {
   const monday = TU.getMondayOfWeek(now);
   const weekDays = TU.getWeekDays(monday);
 
-  const [recentSched, recentShifts, recentNotices, weekNotices, recentCoworkers, yearPays, recentUnavails] = await Promise.all([
+  const [recentSched, recentShifts, recentNotices, weekNotices, recentCoworkers, yearPays, prevYearPays, recentUnavails] = await Promise.all([
     db.getUserScheduledRange(state.user.id, start30ISO, todayISO),
     db.getUserShiftsRange(state.user.id, start30ISO, todayISO),
     db.getNoticesRange(start30ISO, todayISO),
     db.getNoticesRange(weekDays[0], weekDays[6]),
     db.getCoworkersRange(start30ISO, todayISO),
     db.getUserYearPayments(state.user.id, now.getFullYear()),
+    now.getMonth() === 0 ? db.getUserYearPayments(state.user.id, now.getFullYear() - 1) : Promise.resolve([]),
     db.getUserUnavailRange(state.user.id, todayISO, weekDays[6])
   ]);
 
-  const paidMonths = new Set(yearPays.filter((p) => p.is_paid).map((p) => p.year_month));
+  const paidMonths = new Set([...yearPays, ...prevYearPays].filter((p) => p.is_paid).map((p) => p.year_month));
   const unavailMap = new Map(recentUnavails.map((u) => [u.work_date, u]));
   const schedMap = new Map(recentSched.map((sc) => [sc.work_date, sc]));
   const shiftMap = new Map(recentShifts.map((s) => [s.work_date, s]));
@@ -2238,7 +2240,13 @@ function bindEvents() {
   // Dipendente: switch tra "I miei turni", "Annuale" e (se Super) "Pianifica Turni"
   $('nav-emp-mine').addEventListener('click', async () => {
     switchEmployeeTab('mine');
-    await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth(), checkNewScheduledShifts()]);
+    await Promise.all([
+      renderTodayHero(),
+      renderEmployeeWeek(),
+      renderEmployeeMonth(),
+      checkNewScheduledShifts(),
+      renderMissingShiftsBanner()
+    ]);
   });
 
   $('nav-emp-annual').addEventListener('click', async () => {

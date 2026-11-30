@@ -484,6 +484,19 @@ create trigger trg_before_shift_write
 before insert or update on public.shifts
 for each row execute function public.before_shift_write();
 
+-- Verifica se un codice invito è valido e non ancora usato (restituisce solo booleano, nessun dato personale)
+create or replace function public.check_invite_code(invite_code text)
+returns boolean
+language sql
+security definer
+stable
+as $$
+  select exists (
+    select 1 from public.invites
+    where upper(code) = upper(trim(invite_code)) and used = false
+  );
+$$;
+
 -- Funzione RPC per riscattare un codice invito dopo la registrazione
 create or replace function public.redeem_invite(invite_code text)
 returns jsonb
