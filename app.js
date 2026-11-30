@@ -1728,11 +1728,18 @@ function bindEvents() {
     const okEl = $('register-success');
     errEl.classList.add('hidden');
     okEl.classList.add('hidden');
+    const p1 = $('reg-password').value;
+    const p2 = $('reg-password-confirm').value;
+    if (p1 !== p2) {
+      errEl.textContent = 'Le due password non coincidono. Controlla e riprova.';
+      errEl.classList.remove('hidden');
+      return;
+    }
     try {
       const user = await db.registerWithInvite(
         $('reg-code').value,
         $('reg-email').value,
-        $('reg-password').value
+        p1
       );
       showToast(`Benvenuto ${user.full_name}!`);
       await enterApp(user);
