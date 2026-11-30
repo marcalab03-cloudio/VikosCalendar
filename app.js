@@ -1587,6 +1587,13 @@ function updateShiftPreview() {
   const dinnerStart = dinnerOn ? $('dinner-start').value : null;
   const dinnerEnd = dinnerOn ? $('dinner-end').value : null;
 
+  const lunchPending = lunchOn && lunchStart === lunchEnd;
+  const dinnerPending = dinnerOn && dinnerStart === dinnerEnd;
+  if (lunchPending || dinnerPending) {
+    $('shift-preview').innerHTML = '<span class="muted">Seleziona l\'orario di fine per calcolare ore e guadagno</span>';
+    return;
+  }
+
   const err = (lunchOn || dinnerOn)
     ? TU.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd })
     : null;
