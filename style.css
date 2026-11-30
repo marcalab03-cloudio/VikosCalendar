@@ -923,6 +923,30 @@ body {
 }
 .btn-approve:hover { background: #166534; }
 
+.sched-publish-bar {
+  background: #f8fafc;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sched-publish-bar.has-draft {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.sched-publish-bar.is-published {
+  background: var(--success-bg);
+  border-color: #86efac;
+  color: #14532d;
+}
+
 /* Tabella Settimanale Turni (Cucina / Sala) */
 .sched-table-wrap {
   overflow-x: auto;

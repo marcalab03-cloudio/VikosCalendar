@@ -264,7 +264,8 @@ class DemoDataService {
         lunch,
         lunch_start: lunch ? lunchStart : null,
         dinner,
-        dinner_start: dinner ? dinnerStart : null
+        dinner_start: dinner ? dinnerStart : null,
+        is_published: true
       });
     };
 
@@ -636,7 +637,7 @@ class DemoDataService {
   async getUserScheduledRange(userId, startISO, endISO) {
     const db = this._load();
     return (db.scheduled_shifts || []).filter(
-      (sc) => sc.user_id === userId && sc.work_date >= startISO && sc.work_date <= endISO && (sc.lunch || sc.dinner)
+      (sc) => sc.user_id === userId && sc.work_date >= startISO && sc.work_date <= endISO && sc.is_published !== false && (sc.lunch || sc.dinner)
     );
   }
 
@@ -663,6 +664,7 @@ class DemoDataService {
       db.scheduled_shifts[idx].lunch_start = lunch ? (lunchStart || db.scheduled_shifts[idx].lunch_start || '10:00') : null;
       db.scheduled_shifts[idx].dinner = Boolean(dinner);
       db.scheduled_shifts[idx].dinner_start = dinner ? (dinnerStart || db.scheduled_shifts[idx].dinner_start || '18:30') : null;
+      db.scheduled_shifts[idx].is_published = false;
     } else {
       db.scheduled_shifts.push({
         id: `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -671,8 +673,19 @@ class DemoDataService {
         lunch: Boolean(lunch),
         lunch_start: lunch ? (lunchStart || '10:00') : null,
         dinner: Boolean(dinner),
-        dinner_start: dinner ? (dinnerStart || '18:30') : null
+        dinner_start: dinner ? (dinnerStart || '18:30') : null,
+        is_published: false
       });
+    }
+    this._save(db);
+  }
+
+  async publishWeekSchedule(startISO, endISO) {
+    const db = this._load();
+    for (const sc of (db.scheduled_shifts || [])) {
+      if (sc.work_date >= startISO && sc.work_date <= endISO) {
+        sc.is_published = true;
+      }
     }
     this._save(db);
   }
@@ -708,7 +721,7 @@ class DemoDataService {
     const db = this._load();
     const empMap = new Map(db.profiles.filter((p) => p.is_active).map((p) => [p.id, p]));
     return (db.scheduled_shifts || [])
-      .filter((sc) => sc.work_date >= startISO && sc.work_date <= endISO && (sc.lunch || sc.dinner) && empMap.has(sc.user_id))
+      .filter((sc) => sc.work_date >= startISO && sc.work_date <= endISO && sc.is_published !== false && (sc.lunch || sc.dinner) && empMap.has(sc.user_id))
       .map((sc) => {
         const emp = empMap.get(sc.user_id);
         return {
@@ -1150,8 +1163,17 @@ class SupabaseDataService {
         lunch_start: lunch ? (lunchStart || '10:00') : null,
         dinner: Boolean(dinner),
         dinner_start: dinner ? (dinnerStart || '18:30') : null,
+        is_published: false,
         updated_at: new Date().toISOString()
       }, { onConflict: 'user_id,work_date' });
+    if (error) throw new Error(error.message);
+  }
+
+  async publishWeekSchedule(startISO, endISO) {
+    const { error } = await this.client.rpc('publish_week_schedule', {
+      p_start: startISO,
+      p_end: endISO
+    });
     if (error) throw new Error(error.message);
   }
 
@@ -1175,6 +1197,7 @@ class SupabaseDataService {
       lunch_start: item.lunch ? (item.lunch_start || '10:00') : null,
       dinner: Boolean(item.dinner),
       dinner_start: item.dinner ? (item.dinner_start || '18:30') : null,
+      is_published: false,
       updated_at: new Date().toISOString()
     }));
     const { error } = await this.client

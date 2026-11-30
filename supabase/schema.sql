@@ -56,6 +56,7 @@ create table if not exists public.scheduled_shifts (
   lunch_start time,
   dinner boolean not null default false,
   dinner_start time,
+  is_published boolean not null default false,
   note text default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -180,9 +181,28 @@ begin
     join public.profiles p on p.id = sc.user_id
     where sc.work_date >= p_start
       and sc.work_date <= p_end
+      and sc.is_published = true
       and (sc.lunch = true or sc.dinner = true)
       and p.is_active = true
     order by sc.work_date, p.full_name;
+end;
+$$;
+
+-- Pubblica tutti i turni in bozza di una settimana (li rende visibili ai dipendenti)
+create or replace function public.publish_week_schedule(p_start date, p_end date)
+returns void
+language plpgsql
+security definer
+as $$
+begin
+  if not public.is_scheduler() then
+    raise exception 'Non autorizzato';
+  end if;
+  update public.scheduled_shifts
+  set is_published = true,
+      updated_at = now()
+  where work_date >= p_start
+    and work_date <= p_end;
 end;
 $$;
 
@@ -339,6 +359,7 @@ begin
       select 1 from public.scheduled_shifts
       where user_id = new.user_id
         and work_date = new.work_date
+        and is_published = true
         and (new.lunch_start is null or lunch = true)
         and (new.dinner_start is null or dinner = true)
         and (lunch = true or dinner = true)
@@ -493,11 +514,11 @@ create policy "shifts_admin_all" on public.shifts
 for all using (public.is_admin()) with check (public.is_admin());
 
 -- SCHEDULED SHIFTS (Pianificazione settimanale del Capo o dei dipendenti Super):
--- Dipendente attivo vede i propri turni assegnati; Admin e Super gestiscono tutto
+-- Dipendente attivo vede SOLO i propri turni pubblicati; Admin e Super vedono anche le bozze
 drop policy if exists "scheduled_select" on public.scheduled_shifts;
 create policy "scheduled_select" on public.scheduled_shifts
 for select using (
-  (user_id = auth.uid() and public.is_active_user())
+  (user_id = auth.uid() and is_published = true and public.is_active_user())
   or public.is_scheduler()
 );
 

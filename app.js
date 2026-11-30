@@ -891,6 +891,25 @@ async function renderAdminSchedule() {
   const cucinaEmps = employees.filter((e) => e.is_active && e.department === 'cucina');
   const salaEmps = employees.filter((e) => e.is_active && e.department !== 'cucina');
 
+  // Aggiorna stato Bozza vs Pubblicato per questa settimana
+  const hasDraft = scheduled.some((sc) => sc.is_published === false);
+  const pubBar = $('sched-publish-bar');
+  const pubStatus = $('sched-publish-status');
+  const pubBtn = $('btn-publish-week');
+  if (scheduled.length === 0) {
+    pubBar.className = 'sched-publish-bar';
+    pubStatus.innerHTML = '<strong>Nessun turno inserito in questa settimana</strong>';
+    pubBtn.classList.add('hidden');
+  } else if (hasDraft) {
+    pubBar.className = 'sched-publish-bar has-draft';
+    pubStatus.innerHTML = '<strong>🟡 Bozza non ancora visibile ai dipendenti</strong><div class="small-text">Quando hai finito le prove, premi Pubblica per inviarli a tutti.</div>';
+    pubBtn.classList.remove('hidden');
+  } else {
+    pubBar.className = 'sched-publish-bar is-published';
+    pubStatus.innerHTML = '<strong>✅ Turni pubblicati e visibili ai dipendenti</strong>';
+    pubBtn.classList.add('hidden');
+  }
+
   renderDeptScheduleTable('sched-table-cucina', 'cucina', cucinaEmps, days, schedMap, noticeMap);
   renderDeptScheduleTable('sched-table-sala', 'sala', salaEmps, days, schedMap, noticeMap);
 }
@@ -2168,6 +2187,19 @@ function bindEvents() {
 
   $('btn-copy-cucina').addEventListener('click', () => copyDeptFromPrevWeek('cucina', 'Cucina'));
   $('btn-copy-sala').addEventListener('click', () => copyDeptFromPrevWeek('sala', 'Sala'));
+
+  $('btn-publish-week').addEventListener('click', async () => {
+    const days = TU.getWeekDays(state.admWeekMonday);
+    await withLoading($('btn-publish-week'), 'Pubblicazione...', async () => {
+      try {
+        await db.publishWeekSchedule(days[0], days[6]);
+        showToast('✅ Turni pubblicati! Ora i dipendenti li vedono.');
+        await renderAdminSchedule();
+      } catch (err) {
+        showToast('Errore pubblicazione: ' + err.message);
+      }
+    });
+  });
 
   // Click su una riga della tabella Cucina o Sala -> apre la modale di quel giorno
   ['sched-table-cucina', 'sched-table-sala'].forEach((tableId) => {
