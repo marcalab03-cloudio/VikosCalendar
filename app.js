@@ -173,15 +173,23 @@ function populateTimeSelects() {
 }
 
 // Filtra la tendina di fine turno mostrando SOLO gli orari strettamente successivi all'inizio
-function syncEndSelectOptions(slot, preferredEnd = null) {
+// preferredEnd === null -> resetta sempre su startVal ("scegli fine")
+// preferredEnd === undefined -> prova a mantenere il valore attuale se ancora valido
+function syncEndSelectOptions(slot, preferredEnd = undefined) {
   const startEl = $(slot === 'lunch' ? 'lunch-start' : 'dinner-start');
   const endEl = $(slot === 'lunch' ? 'lunch-end' : 'dinner-end');
   const allOpts = slot === 'lunch' ? LUNCH_TIME_OPTS : DINNER_TIME_OPTS;
   const maxHours = slot === 'lunch' ? 8 : 10;
 
-  const startVal = startEl.value;
-  const startIdx = allOpts.indexOf(startVal);
-  const prevEnd = preferredEnd || endEl.value;
+  let startVal = startEl.value;
+  let startIdx = allOpts.indexOf(startVal);
+  if (startIdx < 0) {
+    startIdx = 0;
+    startVal = allOpts[0];
+    startEl.value = startVal;
+  }
+
+  const prevEnd = preferredEnd === undefined ? endEl.value : preferredEnd;
 
   const validEnds = allOpts.slice(startIdx + 1).filter((t) => {
     const h = TU.calcIntervalHours(startVal, t, slot === 'dinner');
@@ -194,7 +202,7 @@ function syncEndSelectOptions(slot, preferredEnd = null) {
   ];
   endEl.innerHTML = optsHtml.join('');
 
-  if (prevEnd && validEnds.includes(prevEnd)) {
+  if (prevEnd && prevEnd !== startVal && validEnds.includes(prevEnd)) {
     endEl.value = prevEnd;
   } else {
     endEl.value = startVal;
@@ -2045,19 +2053,30 @@ function bindEvents() {
       const hasD = Boolean(existing.dinner_start && existing.dinner_end);
       $('chk-lunch').checked = hasL;
       $('lunch-times').classList.toggle('hidden', !hasL);
-      if (hasL) {
-        $('lunch-start').value = TU.formatTimeShort(existing.lunch_start);
-        syncEndSelectOptions('lunch', TU.formatTimeShort(existing.lunch_end));
-      }
+      $('lunch-start').value = hasL ? TU.formatTimeShort(existing.lunch_start) : '10:00';
+      syncEndSelectOptions('lunch', hasL ? TU.formatTimeShort(existing.lunch_end) : null);
+
       $('chk-dinner').checked = hasD;
       $('dinner-times').classList.toggle('hidden', !hasD);
-      if (hasD) {
-        $('dinner-start').value = TU.formatTimeShort(existing.dinner_start);
-        syncEndSelectOptions('dinner', TU.formatTimeShort(existing.dinner_end));
-      }
+      $('dinner-start').value = hasD ? TU.formatTimeShort(existing.dinner_start) : '18:30';
+      syncEndSelectOptions('dinner', hasD ? TU.formatTimeShort(existing.dinner_end) : null);
+
       $('shift-notes').value = existing.notes || '';
-      updateShiftPreview();
+    } else {
+      // Giorno vuoto: resetta pulito tendine, spunte e note
+      $('chk-lunch').checked = false;
+      $('lunch-times').classList.add('hidden');
+      $('lunch-start').value = '10:00';
+      syncEndSelectOptions('lunch', null);
+
+      $('chk-dinner').checked = false;
+      $('dinner-times').classList.add('hidden');
+      $('dinner-start').value = '18:30';
+      syncEndSelectOptions('dinner', null);
+
+      $('shift-notes').value = '';
     }
+    updateShiftPreview();
   }
 
   $('btn-extra-shift').addEventListener('click', async () => {
@@ -2101,11 +2120,15 @@ function bindEvents() {
 
   // Modale Turno: toggle Pranzo/Cena e anteprima live
   $('chk-lunch').addEventListener('change', () => {
-    $('lunch-times').classList.toggle('hidden', !$('chk-lunch').checked);
+    const on = $('chk-lunch').checked;
+    $('lunch-times').classList.toggle('hidden', !on);
+    if (on) syncEndSelectOptions('lunch', null);
     updateShiftPreview();
   });
   $('chk-dinner').addEventListener('change', () => {
-    $('dinner-times').classList.toggle('hidden', !$('chk-dinner').checked);
+    const on = $('chk-dinner').checked;
+    $('dinner-times').classList.toggle('hidden', !on);
+    if (on) syncEndSelectOptions('dinner', null);
     updateShiftPreview();
   });
   $('lunch-start').addEventListener('change', () => {
