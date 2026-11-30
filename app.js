@@ -1694,25 +1694,9 @@ function openShiftModal(target) {
 
   const isExtraMode = Boolean(target.isExtraRequest);
   $('shift-extra-banner').classList.toggle('hidden', !isExtraMode);
-  $('shift-date-picker-row').classList.toggle('hidden', !isExtraMode);
-  $('shift-overwrite-warn').classList.add('hidden');
 
   if (isExtraMode) {
-    const todayISO = TU.todayISO();
-    const yestISO = TU.yesterdayISO();
-    const dateSelect = $('shift-extra-date');
-    const opts = [];
-    const now = new Date();
-    for (let i = 0; i <= 31; i++) {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-      const iso = TU.toDateISO(d);
-      const prefix = iso === todayISO ? 'Oggi — ' : iso === yestISO ? 'Ieri — ' : '';
-      const lateTag = i > 5 ? ' (⚠️ >5gg)' : '';
-      opts.push(`<option value="${iso}">${prefix}${formatDayLabel(iso)}${lateTag}</option>`);
-    }
-    dateSelect.innerHTML = opts.join('');
-    dateSelect.value = target.workDate || todayISO;
-    $('shift-modal-title').textContent = 'Richiesta Turno Straordinario';
+    $('shift-modal-title').textContent = `Straordinario — ${formatDayLabel(target.workDate)}`;
     $('shift-modal-subtitle').textContent = 'Verrà inviato al Capo per approvazione manuale';
   } else {
     $('shift-modal-title').textContent = `Turno del ${formatDayLabel(target.workDate)}`;
@@ -2047,61 +2031,6 @@ function bindEvents() {
     state.empMonth++;
     if (state.empMonth > 11) { state.empMonth = 0; state.empYear++; }
     renderEmployeeMonth();
-  });
-
-  async function checkExtraDateOverwrite(dateISO) {
-    if (!state.shiftTarget || !dateISO) return;
-    state.shiftTarget.workDate = dateISO;
-    const found = await db.getUserShiftsRange(state.user.id, dateISO, dateISO);
-    const existing = found[0] || null;
-    $('shift-overwrite-warn').classList.toggle('hidden', !existing);
-    if (existing) {
-      const hasL = Boolean(existing.lunch_start && existing.lunch_end);
-      const hasD = Boolean(existing.dinner_start && existing.dinner_end);
-      $('chk-lunch').checked = hasL;
-      $('lunch-times').classList.toggle('hidden', !hasL);
-      $('lunch-start').value = hasL ? TU.formatTimeShort(existing.lunch_start) : '10:00';
-      syncEndSelectOptions('lunch', hasL ? TU.formatTimeShort(existing.lunch_end) : null);
-
-      $('chk-dinner').checked = hasD;
-      $('dinner-times').classList.toggle('hidden', !hasD);
-      $('dinner-start').value = hasD ? TU.formatTimeShort(existing.dinner_start) : '18:30';
-      syncEndSelectOptions('dinner', hasD ? TU.formatTimeShort(existing.dinner_end) : null);
-
-      $('shift-notes').value = existing.notes || '';
-    } else {
-      // Giorno vuoto: resetta pulito tendine, spunte e note
-      $('chk-lunch').checked = false;
-      $('lunch-times').classList.add('hidden');
-      $('lunch-start').value = '10:00';
-      syncEndSelectOptions('lunch', null);
-
-      $('chk-dinner').checked = false;
-      $('dinner-times').classList.add('hidden');
-      $('dinner-start').value = '18:30';
-      syncEndSelectOptions('dinner', null);
-
-      $('shift-notes').value = '';
-    }
-    updateShiftPreview();
-  }
-
-  $('btn-extra-shift').addEventListener('click', async () => {
-    const todayISO = TU.todayISO();
-    openShiftModal({
-      userId: state.user.id,
-      empName: state.user.full_name,
-      workDate: todayISO,
-      rate: Number(state.user.hourly_rate || 0),
-      isAdminOverride: false,
-      isExtraRequest: true,
-      existingShift: null
-    });
-    await checkExtraDateOverwrite(todayISO);
-  });
-
-  $('shift-extra-date').addEventListener('change', () => {
-    checkExtraDateOverwrite($('shift-extra-date').value);
   });
 
   // Aggiungi il secondo turno non pianificato come straordinario
