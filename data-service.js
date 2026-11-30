@@ -88,6 +88,23 @@ window.TimeUtils = {
     return { start, end, lastDay };
   },
 
+  getMondayOfWeek(dateObj) {
+    const d = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate());
+    const day = d.getDay(); // 0=Dom, 1=Lun...
+    const diff = day === 0 ? -6 : 1 - day;
+    d.setDate(d.getDate() + diff);
+    return d;
+  },
+
+  getWeekDays(mondayDate) {
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(mondayDate.getFullYear(), mondayDate.getMonth(), mondayDate.getDate() + i);
+      days.push(this.toDateISO(d));
+    }
+    return days;
+  },
+
   formatEur(value) {
     return Number(value || 0).toLocaleString('it-IT', {
       minimumFractionDigits: 2,
@@ -107,7 +124,7 @@ window.TimeUtils = {
 class DemoDataService {
   constructor() {
     this.isDemo = true;
-    this.STORAGE_KEY = 'vikos_turni_demo_v3';
+    this.STORAGE_KEY = 'vikos_turni_demo_v7';
     this.SESSION_KEY = 'vikos_turni_demo_session';
     this._ensureSeed();
   }
@@ -149,7 +166,7 @@ class DemoDataService {
 
     const profiles = [
       { id: 'u-admin', full_name: 'Titolare Vikos', email: 'capo@vikos.demo', role: 'admin', department: 'altro', hourly_rate: 0, is_active: true },
-      { id: 'u-marco', full_name: 'Marco Rossi', email: 'marco@vikos.demo', role: 'employee', department: 'sala', hourly_rate: 9.50, is_active: true },
+      { id: 'u-marco', full_name: 'Marco Rossi', email: 'marco@vikos.demo', role: 'super', department: 'sala', hourly_rate: 9.50, is_active: true },
       { id: 'u-luca', full_name: 'Luca Bianchi', email: 'luca@vikos.demo', role: 'employee', department: 'cucina', hourly_rate: 11.50, is_active: true },
       { id: 'u-sofia', full_name: 'Sofia Conti', email: 'sofia@vikos.demo', role: 'employee', department: 'sala', hourly_rate: 8.50, is_active: true },
       { id: 'u-ex', full_name: 'Matteo Ex-Cameriere', email: 'matteo@vikos.demo', role: 'employee', department: 'sala', hourly_rate: 8.50, is_active: false }
@@ -166,9 +183,10 @@ class DemoDataService {
       { id: 's-5', user_id: 'u-luca', work_date: makeDate(3), lunch_start: null, lunch_end: null, dinner_start: '18:00', dinner_end: '00:00', hourly_rate_snapshot: 11.50, notes: '' },
       { id: 's-6', user_id: 'u-luca', work_date: makeDate(1), lunch_start: '11:00', lunch_end: '15:00', dinner_start: null, dinner_end: null, hourly_rate_snapshot: 11.50, notes: '' },
 
-      // Sofia (Sala)
+      // Sofia (Sala) - incluso un turno straordinario in attesa di conferma!
       { id: 's-7', user_id: 'u-sofia', work_date: makeDate(5), lunch_start: null, lunch_end: null, dinner_start: '19:00', dinner_end: '23:30', hourly_rate_snapshot: 8.50, notes: '' },
       { id: 's-8', user_id: 'u-sofia', work_date: makeDate(2), lunch_start: '12:00', lunch_end: '15:30', dinner_start: '19:00', dinner_end: '23:30', hourly_rate_snapshot: 8.50, notes: '' },
+      { id: 's-extra-demo', user_id: 'u-sofia', work_date: window.TimeUtils.todayISO(), lunch_start: null, lunch_end: null, dinner_start: '19:00', dinner_end: '23:00', hourly_rate_snapshot: 8.50, notes: 'Sostituzione collega all\'ultimo', is_extra: true, status: 'pending_approval' },
 
       // Matteo (archiviato, ma ha ore nello storico del mese!)
       { id: 's-9', user_id: 'u-ex', work_date: makeDate(7), lunch_start: null, lunch_end: null, dinner_start: '19:00', dinner_end: '23:00', hourly_rate_snapshot: 8.50, notes: 'Ultimo turno' }
@@ -212,8 +230,49 @@ class DemoDataService {
         s.total_hours = window.TimeUtils.calcShiftTotalHours(s);
         s.updated_at = s.updated_at || nowIso;
         s.updated_by_admin = Boolean(s.updated_by_admin);
+        s.is_extra = Boolean(s.is_extra);
+        s.status = s.status || 'approved';
         uniqueMap.set(key, s);
       }
+    }
+
+    // Pianificazione settimanale demo (questa settimana)
+    const monday = window.TimeUtils.getMondayOfWeek(now);
+    const weekDays = window.TimeUtils.getWeekDays(monday);
+    const todayISO = window.TimeUtils.todayISO();
+    const yesterdayISO = window.TimeUtils.yesterdayISO();
+
+    const scheduledMap = new Map();
+    const addSched = (uid, wd, lunch, dinner, lunchStart = '11:30', dinnerStart = '18:30') => {
+      if (!wd) return;
+      scheduledMap.set(`${uid}_${wd}`, {
+        id: `sc-${uid}-${wd}`,
+        user_id: uid,
+        work_date: wd,
+        lunch,
+        lunch_start: lunch ? lunchStart : null,
+        dinner,
+        dinner_start: dinner ? dinnerStart : null
+      });
+    };
+
+    // Marco lavora oggi, ieri e ven/sab/dom
+    addSched('u-marco', todayISO, true, true, '11:30', '18:30');
+    addSched('u-marco', yesterdayISO, true, true, '12:00', '19:00');
+    addSched('u-marco', weekDays[4], false, true, null, '19:00');
+    addSched('u-marco', weekDays[5], true, true, '11:30', '18:30');
+    addSched('u-marco', weekDays[6], true, false, '11:30', null);
+    // Luca (Cucina) entra un po' prima
+    addSched('u-luca', todayISO, true, true, '10:30', '18:00');
+    addSched('u-luca', yesterdayISO, true, false, '10:30', null);
+    addSched('u-luca', weekDays[2], false, true, null, '18:00');
+    addSched('u-luca', weekDays[4], true, true, '10:30', '18:00');
+    addSched('u-luca', weekDays[5], true, true, '10:30', '18:00');
+    // Sofia lavora ven/sab (NON oggi -> così il suo turno di oggi è uno straordinario in attesa!)
+    addSched('u-sofia', weekDays[4], false, true, null, '19:00');
+    addSched('u-sofia', weekDays[5], true, true, '12:00', '19:00');
+    if (todayISO === weekDays[4] || todayISO === weekDays[5]) {
+      scheduledMap.delete(`u-sofia_${todayISO}`);
     }
 
     const ymNow = window.TimeUtils.yearMonthKey(y, m);
@@ -231,6 +290,10 @@ class DemoDataService {
     const db = {
       profiles,
       shifts: Array.from(uniqueMap.values()),
+      scheduled_shifts: Array.from(scheduledMap.values()),
+      day_notices: [
+        { work_date: todayISO, message: 'Tavolata da 28 persone alle 20:30 — preparare sala grande!' }
+      ],
       payments,
       invites: [
         { code: 'VIK-1234', full_name: 'Giulia Nuova', department: 'sala', hourly_rate: 8.50, used: false, created_at: nowIso }
@@ -311,6 +374,21 @@ class DemoDataService {
       .sort((a, b) => a.work_date.localeCompare(b.work_date));
   }
 
+  async getUserYearShifts(userId, year) {
+    const db = this._load();
+    const start = `${year}-01-01`;
+    const end = `${year}-12-31`;
+    return db.shifts
+      .filter((s) => s.user_id === userId && s.work_date >= start && s.work_date <= end)
+      .sort((a, b) => a.work_date.localeCompare(b.work_date));
+  }
+
+  async getUserYearPayments(userId, year) {
+    const db = this._load();
+    const prefix = `${year}-`;
+    return (db.payments || []).filter((p) => p.user_id === userId && p.year_month.startsWith(prefix));
+  }
+
   async upsertShift({ userId, workDate, lunchStart, lunchEnd, dinnerStart, dinnerEnd, notes, isAdminOverride }) {
     const validationErr = window.TimeUtils.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
     if (validationErr) throw new Error(validationErr);
@@ -331,6 +409,20 @@ class DemoDataService {
     });
 
     const nowIso = new Date().toISOString();
+    let isExtra = false;
+    let status = 'approved';
+    if (!isAdminOverride) {
+      const sc = (db.scheduled_shifts || []).find(
+        (x) => x.user_id === userId && x.work_date === workDate && (x.lunch || x.dinner)
+      );
+      const lunchCovered = !lunchStart || Boolean(sc?.lunch);
+      const dinnerCovered = !dinnerStart || Boolean(sc?.dinner);
+      if (!sc || !lunchCovered || !dinnerCovered) {
+        isExtra = true;
+        status = 'pending_approval';
+      }
+    }
+
     if (existing) {
       existing.lunch_start = lunchStart || null;
       existing.lunch_end = lunchEnd || null;
@@ -340,6 +432,12 @@ class DemoDataService {
       existing.notes = notes || '';
       existing.updated_at = nowIso;
       existing.updated_by_admin = Boolean(isAdminOverride);
+      if (!isAdminOverride) {
+        existing.is_extra = isExtra;
+        existing.status = status;
+      } else {
+        existing.status = 'approved';
+      }
     } else {
       db.shifts.push({
         id: 's-' + Date.now(),
@@ -352,11 +450,14 @@ class DemoDataService {
         total_hours: totalHours,
         hourly_rate_snapshot: Number(profile.hourly_rate || 0),
         notes: notes || '',
+        is_extra: isExtra,
+        status,
         updated_at: nowIso,
         updated_by_admin: Boolean(isAdminOverride)
       });
     }
     this._save(db);
+    return { isExtra, status };
   }
 
   async deleteShift({ userId, workDate, isAdminOverride }) {
@@ -371,6 +472,14 @@ class DemoDataService {
   async getAllEmployees() {
     const db = this._load();
     return db.profiles.filter((p) => p.role !== 'admin').sort((a, b) => a.full_name.localeCompare(b.full_name));
+  }
+
+  async getSchedulableEmployees() {
+    const db = this._load();
+    return db.profiles
+      .filter((p) => p.role !== 'admin' && p.is_active)
+      .sort((a, b) => a.full_name.localeCompare(b.full_name))
+      .map(({ id, full_name, department, is_active }) => ({ id, full_name, department, is_active }));
   }
 
   async getMonthShiftsAll(year, monthIndex) {
@@ -414,13 +523,16 @@ class DemoDataService {
     this._save(db);
   }
 
-  async updateEmployee(userId, { fullName, department, hourlyRate }) {
+  async updateEmployee(userId, { fullName, department, hourlyRate, isSuper }) {
     const db = this._load();
     const emp = db.profiles.find((p) => p.id === userId);
     if (!emp) throw new Error('Dipendente non trovato');
     emp.full_name = fullName.trim();
     emp.department = department;
     emp.hourly_rate = Number(hourlyRate);
+    if (typeof isSuper === 'boolean' && emp.role !== 'admin') {
+      emp.role = isSuper ? 'super' : 'employee';
+    }
     this._save(db);
   }
 
@@ -461,6 +573,107 @@ class DemoDataService {
     p.updated_at = nowIso;
     this._save(db);
     return p;
+  }
+
+  // --- Pianificazione Turni Settimanali & Straordinari (Demo) ---
+  async getUserScheduledRange(userId, startISO, endISO) {
+    const db = this._load();
+    return (db.scheduled_shifts || []).filter(
+      (sc) => sc.user_id === userId && sc.work_date >= startISO && sc.work_date <= endISO && (sc.lunch || sc.dinner)
+    );
+  }
+
+  async getAllScheduledRange(startISO, endISO) {
+    const db = this._load();
+    return (db.scheduled_shifts || []).filter(
+      (sc) => sc.work_date >= startISO && sc.work_date <= endISO && (sc.lunch || sc.dinner)
+    );
+  }
+
+  async setScheduledShift({ userId, workDate, lunch, lunchStart, dinner, dinnerStart }) {
+    const db = this._load();
+    db.scheduled_shifts = db.scheduled_shifts || [];
+    const idx = db.scheduled_shifts.findIndex((sc) => sc.user_id === userId && sc.work_date === workDate);
+    if (!lunch && !dinner) {
+      if (idx >= 0) db.scheduled_shifts.splice(idx, 1);
+    } else if (idx >= 0) {
+      db.scheduled_shifts[idx].lunch = Boolean(lunch);
+      db.scheduled_shifts[idx].lunch_start = lunch ? (lunchStart || db.scheduled_shifts[idx].lunch_start || '10:00') : null;
+      db.scheduled_shifts[idx].dinner = Boolean(dinner);
+      db.scheduled_shifts[idx].dinner_start = dinner ? (dinnerStart || db.scheduled_shifts[idx].dinner_start || '18:30') : null;
+    } else {
+      db.scheduled_shifts.push({
+        id: `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        user_id: userId,
+        work_date: workDate,
+        lunch: Boolean(lunch),
+        lunch_start: lunch ? (lunchStart || '10:00') : null,
+        dinner: Boolean(dinner),
+        dinner_start: dinner ? (dinnerStart || '18:30') : null
+      });
+    }
+    this._save(db);
+  }
+
+  async copyWeekSchedule(fromDays, toDays) {
+    const db = this._load();
+    db.scheduled_shifts = db.scheduled_shifts || [];
+    const fromSet = new Map();
+    fromDays.forEach((d, idx) => fromSet.set(d, idx));
+
+    const sourceItems = db.scheduled_shifts.filter((sc) => fromSet.has(sc.work_date) && (sc.lunch || sc.dinner));
+    for (const item of sourceItems) {
+      const dayIdx = fromSet.get(item.work_date);
+      const targetDate = toDays[dayIdx];
+      await this.setScheduledShift({
+        userId: item.user_id,
+        workDate: targetDate,
+        lunch: item.lunch,
+        lunchStart: item.lunch_start,
+        dinner: item.dinner,
+        dinnerStart: item.dinner_start
+      });
+    }
+    return sourceItems.length;
+  }
+
+  async getPendingExtraShifts() {
+    const db = this._load();
+    const empMap = new Map(db.profiles.map((p) => [p.id, p]));
+    return db.shifts
+      .filter((s) => s.status === 'pending_approval')
+      .sort((a, b) => b.work_date.localeCompare(a.work_date))
+      .map((s) => ({ ...s, employee: empMap.get(s.user_id) || null }));
+  }
+
+  async reviewExtraShift(shiftId, approve) {
+    const db = this._load();
+    const s = db.shifts.find((x) => x.id === shiftId);
+    if (!s) throw new Error('Turno non trovato');
+    s.status = approve ? 'approved' : 'rejected';
+    s.updated_at = new Date().toISOString();
+    s.updated_by_admin = true;
+    this._save(db);
+  }
+
+  async getNoticesRange(startISO, endISO) {
+    const db = this._load();
+    return (db.day_notices || []).filter((n) => n.work_date >= startISO && n.work_date <= endISO && n.message);
+  }
+
+  async setDayNotice(workDate, message) {
+    const db = this._load();
+    db.day_notices = db.day_notices || [];
+    const text = (message || '').trim();
+    const idx = db.day_notices.findIndex((n) => n.work_date === workDate);
+    if (!text) {
+      if (idx >= 0) db.day_notices.splice(idx, 1);
+    } else if (idx >= 0) {
+      db.day_notices[idx].message = text;
+    } else {
+      db.day_notices.push({ work_date: workDate, message: text });
+    }
+    this._save(db);
   }
 }
 
@@ -567,6 +780,28 @@ class SupabaseDataService {
     return data || [];
   }
 
+  async getUserYearShifts(userId, year) {
+    const { data, error } = await this.client
+      .from('shifts')
+      .select('*')
+      .eq('user_id', userId)
+      .gte('work_date', `${year}-01-01`)
+      .lte('work_date', `${year}-12-31`)
+      .order('work_date', { ascending: true });
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async getUserYearPayments(userId, year) {
+    const { data, error } = await this.client
+      .from('monthly_payments')
+      .select('*')
+      .eq('user_id', userId)
+      .like('year_month', `${year}-%`);
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
   async upsertShift({ userId, workDate, lunchStart, lunchEnd, dinnerStart, dinnerEnd, notes }) {
     const validationErr = window.TimeUtils.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
     if (validationErr) throw new Error(validationErr);
@@ -580,15 +815,18 @@ class SupabaseDataService {
       dinner_end: dinnerEnd || null,
       notes: notes || ''
     };
-    const { error } = await this.client
+    const { data, error } = await this.client
       .from('shifts')
-      .upsert(payload, { onConflict: 'user_id,work_date' });
+      .upsert(payload, { onConflict: 'user_id,work_date' })
+      .select('is_extra, status')
+      .single();
     if (error) {
       if (error.message.toLowerCase().includes('row-level security')) {
         throw new Error('Turno bloccato lato server: sono passate più di 24 ore.');
       }
       throw new Error(error.message);
     }
+    return { isExtra: Boolean(data?.is_extra), status: data?.status || 'approved' };
   }
 
   async deleteShift({ userId, workDate }) {
@@ -606,6 +844,12 @@ class SupabaseDataService {
       .select('*')
       .neq('role', 'admin')
       .order('full_name', { ascending: true });
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async getSchedulableEmployees() {
+    const { data, error } = await this.client.rpc('get_schedulable_employees');
     if (error) throw new Error(error.message);
     return data || [];
   }
@@ -665,14 +909,18 @@ class SupabaseDataService {
     if (error) throw new Error(error.message);
   }
 
-  async updateEmployee(userId, { fullName, department, hourlyRate }) {
+  async updateEmployee(userId, { fullName, department, hourlyRate, isSuper }) {
+    const payload = {
+      full_name: fullName.trim(),
+      department,
+      hourly_rate: Number(hourlyRate)
+    };
+    if (typeof isSuper === 'boolean') {
+      payload.role = isSuper ? 'super' : 'employee';
+    }
     const { error } = await this.client
       .from('profiles')
-      .update({
-        full_name: fullName.trim(),
-        department,
-        hourly_rate: Number(hourlyRate)
-      })
+      .update(payload)
       .eq('id', userId);
     if (error) throw new Error(error.message);
   }
@@ -726,6 +974,113 @@ class SupabaseDataService {
       .single();
     if (error) throw new Error(error.message);
     return data;
+  }
+
+  // --- Pianificazione Turni Settimanali & Straordinari (Supabase) ---
+  async getUserScheduledRange(userId, startISO, endISO) {
+    const { data, error } = await this.client
+      .from('scheduled_shifts')
+      .select('*')
+      .eq('user_id', userId)
+      .gte('work_date', startISO)
+      .lte('work_date', endISO);
+    if (error) throw new Error(error.message);
+    return (data || []).filter((sc) => sc.lunch || sc.dinner);
+  }
+
+  async getAllScheduledRange(startISO, endISO) {
+    const { data, error } = await this.client
+      .from('scheduled_shifts')
+      .select('*')
+      .gte('work_date', startISO)
+      .lte('work_date', endISO);
+    if (error) throw new Error(error.message);
+    return (data || []).filter((sc) => sc.lunch || sc.dinner);
+  }
+
+  async setScheduledShift({ userId, workDate, lunch, lunchStart, dinner, dinnerStart }) {
+    if (!lunch && !dinner) {
+      const { error } = await this.client
+        .from('scheduled_shifts')
+        .delete()
+        .eq('user_id', userId)
+        .eq('work_date', workDate);
+      if (error) throw new Error(error.message);
+      return;
+    }
+    const { error } = await this.client
+      .from('scheduled_shifts')
+      .upsert({
+        user_id: userId,
+        work_date: workDate,
+        lunch: Boolean(lunch),
+        lunch_start: lunch ? (lunchStart || '10:00') : null,
+        dinner: Boolean(dinner),
+        dinner_start: dinner ? (dinnerStart || '18:30') : null,
+        updated_at: new Date().toISOString()
+      }, { onConflict: 'user_id,work_date' });
+    if (error) throw new Error(error.message);
+  }
+
+  async copyWeekSchedule(fromDays, toDays) {
+    const sourceItems = await this.getAllScheduledRange(fromDays[0], fromDays[6]);
+    if (sourceItems.length === 0) return 0;
+    const fromMap = new Map();
+    fromDays.forEach((d, idx) => fromMap.set(d, idx));
+    const rows = sourceItems.map((item) => ({
+      user_id: item.user_id,
+      work_date: toDays[fromMap.get(item.work_date)],
+      lunch: Boolean(item.lunch),
+      lunch_start: item.lunch ? (item.lunch_start || '10:00') : null,
+      dinner: Boolean(item.dinner),
+      dinner_start: item.dinner ? (item.dinner_start || '18:30') : null,
+      updated_at: new Date().toISOString()
+    }));
+    const { error } = await this.client
+      .from('scheduled_shifts')
+      .upsert(rows, { onConflict: 'user_id,work_date' });
+    if (error) throw new Error(error.message);
+    return rows.length;
+  }
+
+  async getPendingExtraShifts() {
+    const { data, error } = await this.client.rpc('get_pending_extra_shifts');
+    if (error) throw new Error(error.message);
+    return (data || []).map((row) => ({
+      ...row,
+      employee: { full_name: row.full_name, department: row.department }
+    }));
+  }
+
+  async reviewExtraShift(shiftId, approve) {
+    const { error } = await this.client.rpc('review_extra_shift', {
+      p_shift_id: shiftId,
+      p_approve: Boolean(approve)
+    });
+    if (error) throw new Error(error.message);
+  }
+
+  async getNoticesRange(startISO, endISO) {
+    const { data, error } = await this.client
+      .from('day_notices')
+      .select('*')
+      .gte('work_date', startISO)
+      .lte('work_date', endISO);
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async setDayNotice(workDate, message) {
+    const text = (message || '').trim();
+    if (!text) {
+      const { error } = await this.client.from('day_notices').delete().eq('work_date', workDate);
+      if (error) throw new Error(error.message);
+      return;
+    }
+    const { error } = await this.client
+      .from('day_notices')
+      .upsert({ work_date: workDate, message: text, updated_at: new Date().toISOString() }, { onConflict: 'work_date' });
+    if (error) throw new Error(error.message);
   }
 }
 

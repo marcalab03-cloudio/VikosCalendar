@@ -85,7 +85,7 @@
         <div class="divider"><span>Accesso rapido demo</span></div>
         <div class="quick-grid">
           <button type="button" class="btn btn-secondary" data-demo-email="capo@vikos.demo">👑 Capo (Admin)</button>
-          <button type="button" class="btn btn-secondary" data-demo-email="marco@vikos.demo">🍽️ Marco (Sala)</button>
+          <button type="button" class="btn btn-secondary" data-demo-email="marco@vikos.demo">⭐ Marco (Sala • Super)</button>
           <button type="button" class="btn btn-secondary" data-demo-email="luca@vikos.demo">👨‍🍳 Luca (Cucina)</button>
         </div>
         <p class="muted small-text">Password demo per tutti: <code>demo123</code></p>
@@ -114,6 +114,29 @@
     <!-- VISTA DIPENDENTE                                                     -->
     <!-- ==================================================================== -->
     <main id="employee-view" class="container hidden">
+      <!-- Navigazione dipendente (Pianifica Turni visibile solo ai Super) -->
+      <nav id="emp-nav" class="admin-nav">
+        <button id="nav-emp-mine" class="admin-tab active" type="button">⏱️ I miei turni</button>
+        <button id="nav-emp-annual" class="admin-tab" type="button">📅 Annuale</button>
+        <button id="nav-emp-schedule" class="admin-tab hidden" type="button">⭐ Pianifica Turni</button>
+      </nav>
+
+      <!-- Sezione personale dipendente -->
+      <div id="emp-personal-section" class="stack-lg">
+      <!-- Pianificazione Settimanale (i turni assegnati dal Capo) -->
+      <section class="card schedule-card">
+        <div class="card-header">
+          <h3>🗓️ I tuoi turni della settimana</h3>
+          <div class="btn-row">
+            <button id="emp-prev-week" class="btn btn-icon btn-icon-sm" aria-label="Settimana precedente">◀</button>
+            <span id="emp-week-label" class="week-label-inline">Settimana</span>
+            <button id="emp-next-week" class="btn btn-icon btn-icon-sm" aria-label="Settimana successiva">▶</button>
+          </div>
+        </div>
+        <div id="emp-week-grid" class="emp-week-grid"></div>
+        <div id="emp-week-notices" class="week-notices-box hidden"></div>
+      </section>
+
       <!-- Selettore Mese -->
       <section class="month-bar">
         <button id="emp-prev-month" class="btn btn-icon" aria-label="Mese precedente">◀</button>
@@ -124,7 +147,7 @@
       <!-- Riepilogo Personale del Mese -->
       <section class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label">Ore nel mese</div>
+          <div class="kpi-label">Ore confermate nel mese</div>
           <div id="emp-kpi-hours" class="kpi-value">0.00 h</div>
         </div>
         <div class="kpi-card highlight">
@@ -140,38 +163,102 @@
       <!-- Stato pagamento del mese (visibile al dipendente se impostato dal capo) -->
       <div id="emp-payment-banner" class="emp-payment-banner hidden"></div>
 
-      <!-- Azione rapida Oggi / Ieri -->
-      <section class="quick-actions-card">
-        <div>
-          <strong>Inserimento rapido</strong>
-          <p class="muted small-text">Puoi inserire o modificare i turni di <strong>oggi</strong> e di <strong>ieri</strong> (blocco automatico dopo 24 ore).</p>
-        </div>
-        <div class="btn-row">
-          <button id="btn-add-today" class="btn btn-primary">+ Turno di Oggi</button>
-          <button id="btn-add-yesterday" class="btn btn-secondary">Modifica Ieri</button>
-        </div>
-      </section>
-
-      <!-- Lista giorni del mese -->
+      <!-- Lista giorni in turno del mese -->
       <section class="card">
         <div class="card-header">
-          <h3>I tuoi turni del mese</h3>
-          <span class="muted small-text">Tocca un giorno modificabile per inserire/modificare</span>
+          <div>
+            <h3>Ore lavorate nel mese</h3>
+            <span class="muted small-text">Compaiono solo i giorni in turno e gli straordinari</span>
+          </div>
+          <button id="btn-extra-shift" class="btn btn-accent btn-sm">⚡ + Straordinario</button>
         </div>
         <div id="emp-days-list" class="days-list"></div>
       </section>
+      </div>
+
+      <!-- Panoramica Annuale Dipendente -->
+      <section id="emp-annual-section" class="stack-lg hidden">
+        <div class="month-bar">
+          <button id="emp-prev-year" class="btn btn-icon" aria-label="Anno precedente">◀</button>
+          <h2 id="emp-year-label" class="month-label">Anno</h2>
+          <button id="emp-next-year" class="btn btn-icon" aria-label="Anno successivo">▶</button>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Ore confermate anno</div>
+            <div id="emp-ann-hours" class="kpi-value">0.00 h</div>
+          </div>
+          <div class="kpi-card highlight">
+            <div class="kpi-label">Guadagno totale anno</div>
+            <div id="emp-ann-earn" class="kpi-value">0,00 €</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Mesi lavorati</div>
+            <div id="emp-ann-months" class="kpi-value">0</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>I tuoi guadagni mese per mese</h3>
+            <span class="muted small-text">Tocca un mese per vedere il dettaglio</span>
+          </div>
+          <div id="emp-ann-months-list" class="summary-list"></div>
+        </div>
+      </section>
+
+      <!-- Sezione Pianifica Turni per dipendenti Super (riutilizza lo stesso foglio turni!) -->
+      <div id="super-schedule-mount" class="hidden"></div>
     </main>
 
     <!-- ==================================================================== -->
     <!-- VISTA CAPO (ADMIN)                                                   -->
     <!-- ==================================================================== -->
     <main id="admin-view" class="container hidden">
+      <!-- Alert Turni Straordinari in attesa di conferma -->
+      <section id="admin-pending-alerts" class="pending-alert-card hidden">
+        <div class="pending-alert-header">
+          <strong id="pending-alert-title">🔔 Turni straordinari da confermare</strong>
+        </div>
+        <div id="pending-alerts-list" class="pending-alerts-list"></div>
+      </section>
+
       <!-- Navigazione tab admin -->
-      <nav class="admin-nav admin-nav-3">
+      <nav class="admin-nav admin-nav-4">
+        <button id="nav-schedule" class="admin-tab" type="button">🗓️ Turni</button>
         <button id="nav-summary" class="admin-tab active" type="button">📊 Mensile</button>
         <button id="nav-annual" class="admin-tab" type="button">📅 Annuale</button>
         <button id="nav-employees" class="admin-tab" type="button">👥 Dipendenti</button>
       </nav>
+
+      <!-- TAB 0: PIANIFICAZIONE TURNI SETTIMANALI -->
+      <section id="admin-schedule-tab" class="hidden">
+        <div class="month-bar">
+          <button id="adm-prev-week" class="btn btn-icon" aria-label="Settimana precedente">◀</button>
+          <h2 id="adm-week-label" class="month-label">Settimana</h2>
+          <button id="adm-next-week" class="btn btn-icon" aria-label="Settimana successiva">▶</button>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Foglio turni della settimana</h3>
+              <span class="muted small-text">Tocca ☀️ Pranzo o 🌙 Cena accanto a ogni dipendente per assegnarlo</span>
+            </div>
+            <div class="btn-row">
+              <select id="sched-dept-filter" class="select-sm">
+                <option value="all">Tutti i reparti</option>
+                <option value="sala">🍽️ Sala</option>
+                <option value="cucina">👨‍🍳 Cucina</option>
+                <option value="altro">Altro</option>
+              </select>
+              <button type="button" id="btn-copy-prev-week" class="btn btn-secondary btn-sm">📋 Copia sett. scorsa</button>
+            </div>
+          </div>
+          <div id="adm-week-days" class="sched-days-list"></div>
+        </div>
+      </section>
 
       <!-- TAB 1: RIEPILOGO MENSILE -->
       <section id="admin-summary-tab">
@@ -325,8 +412,17 @@
       </div>
 
       <form id="shift-form" class="stack">
+        <!-- Info e selettore data per Turno Straordinario -->
+        <div id="shift-extra-banner" class="info-box hidden">
+          ⚡ <strong>Turno straordinario:</strong> non eri in programma questo giorno. Il turno verrà inviato al Capo per la conferma manuale.
+        </div>
+        <label id="shift-date-picker-row" class="field hidden">
+          <span>Giorno del turno straordinario (oggi o ieri)</span>
+          <select id="shift-extra-date"></select>
+        </label>
+
         <!-- Pranzo -->
-        <div class="shift-block">
+        <div id="lunch-block" class="shift-block">
           <label class="checkbox-row">
             <input type="checkbox" id="chk-lunch" />
             <span><strong>☀️ Turno Pranzo</strong> (10:00 – 17:00)</span>
@@ -344,7 +440,7 @@
         </div>
 
         <!-- Cena -->
-        <div class="shift-block">
+        <div id="dinner-block" class="shift-block">
           <label class="checkbox-row">
             <input type="checkbox" id="chk-dinner" />
             <span><strong>🌙 Turno Cena</strong> (17:00 – 03:00)</span>
@@ -360,6 +456,8 @@
             </label>
           </div>
         </div>
+
+        <button type="button" id="btn-add-missing-slot" class="link-btn hidden" style="text-align:left;"></button>
 
         <label class="field">
           <span>Note (opzionale)</span>
@@ -469,7 +567,11 @@
         </label>
         <label class="field">
           <span>Paga oraria (€/ora)</span>
-          <input type="number" id="edit-emp-rate" step="0.25" min="0" required />
+          <input type="number" id="edit-emp-rate" step="0.50" min="0" required />
+        </label>
+        <label class="checkbox-row" style="padding:8px 10px;background:#fefce8;border:1px solid #fde047;border-radius:9px;">
+          <input type="checkbox" id="edit-emp-super" />
+          <span><strong>⭐ Ruolo Super</strong> — può pianificare i turni della settimana (senza vedere le paghe altrui)</span>
         </label>
         <p class="muted small-text">
           La nuova paga si applicherà ai nuovi turni inseriti da ora in poi; i turni già salvati nei mesi passati mantengono la paga precedente.

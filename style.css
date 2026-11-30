@@ -618,6 +618,285 @@ body {
   grid-template-columns: repeat(3, 1fr);
 }
 
+.admin-nav-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+@media (max-width: 560px) {
+  .admin-nav-4 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.btn-icon-sm {
+  width: 32px;
+  height: 32px;
+  font-size: 0.85rem;
+}
+
+.week-label-inline {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--primary);
+}
+
+/* Vista Settimana Dipendente */
+.emp-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 8px;
+}
+
+.emp-week-cell {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 6px;
+  text-align: center;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: center;
+  min-height: 92px;
+}
+
+.emp-week-cell.working {
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+
+.emp-week-cell.today {
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
+.emp-week-day {
+  font-weight: 700;
+  font-size: 0.8rem;
+  text-transform: capitalize;
+  color: var(--primary);
+}
+
+.emp-week-date {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.emp-week-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.slot-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 6px;
+}
+
+.slot-lunch { background: #fef3c7; color: #92400e; }
+.slot-dinner { background: #dbeafe; color: #1e40af; }
+.slot-off { font-size: 0.75rem; color: #94a3b8; margin-top: 6px; }
+
+@media (max-width: 680px) {
+  .emp-week-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* Alert Turni Straordinari Admin */
+.pending-alert-card {
+  background: #fffbeb;
+  border: 2px solid #f59e0b;
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  box-shadow: var(--shadow);
+}
+
+.pending-alert-header {
+  color: #92400e;
+  margin-bottom: 10px;
+  font-size: 1rem;
+}
+
+.pending-alerts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pending-item {
+  background: #fff;
+  border: 1px solid #fcd34d;
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.btn-approve {
+  background: var(--success);
+  color: #fff;
+}
+.btn-approve:hover { background: #166534; }
+
+/* Foglio Turni Settimanali Admin */
+.sched-days-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sched-day-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.sched-day-card.today {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
+.sched-day-head {
+  background: #f1f5f9;
+  padding: 10px 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sched-day-title {
+  font-weight: 700;
+  text-transform: capitalize;
+  color: var(--primary);
+}
+
+.sched-emp-grid {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sched-emp-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #f8fafc;
+  flex-wrap: wrap;
+}
+
+.sched-toggle-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.sched-slot-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sched-time-select {
+  padding: 5px 6px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  background: #fff;
+  color: var(--primary);
+}
+
+.sched-toggle {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: var(--muted);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.sched-toggle.active-lunch {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.sched-toggle.active-dinner {
+  background: #dbeafe;
+  border-color: #2563eb;
+  color: #1e40af;
+}
+
+.badge-pending { background: #fef3c7; color: #b45309; border: 1px solid #f59e0b; }
+.badge-rejected { background: var(--danger-bg); color: var(--danger); }
+.badge-super { background: #fef08a; color: #854d0e; border: 1px solid #eab308; }
+
+.sched-notice-bar {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #fffbeb;
+  border-bottom: 1px solid #fde68a;
+  align-items: center;
+}
+
+.sched-notice-input {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid #fcd34d;
+  border-radius: 7px;
+  font-size: 0.85rem;
+  background: #fff;
+  color: var(--text);
+}
+
+.week-notices-box {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.week-notice-item {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  border-left: 4px solid #f59e0b;
+  color: #78350f;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 0.86rem;
+}
+
+.slot-notice {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #f59e0b;
+}
+
+.stack-lg {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
 /* Panoramica Annuale */
 .annual-months-list {
   display: flex;

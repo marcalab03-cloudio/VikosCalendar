@@ -8,7 +8,7 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   full_name text not null,
   email text not null,
-  role text not null default 'employee' check (role in ('admin', 'employee')),
+  role text not null default 'employee' check (role in ('admin', 'super', 'employee')),
   department text not null default 'sala' check (department in ('cucina', 'sala', 'altro')),
   hourly_rate numeric(8,2) not null default 0.00 check (hourly_rate >= 0),
   is_active boolean not null default true,
@@ -38,13 +38,37 @@ create table if not exists public.shifts (
   total_hours numeric(5,2) not null default 0.00,
   hourly_rate_snapshot numeric(8,2) not null default 0.00,
   notes text default '',
+  is_extra boolean not null default false,
+  status text not null default 'approved' check (status in ('approved', 'pending_approval', 'rejected')),
   updated_by_admin boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique(user_id, work_date)
 );
 
--- 4. TABELLA PAGAMENTI MENSILI (Stato Pagato, Acconti, Bonus/Extra)
+-- 4. TABELLA PIANIFICAZIONE TURNI SETTIMANALI (il "foglio turni" del Capo)
+create table if not exists public.scheduled_shifts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  work_date date not null,
+  lunch boolean not null default false,
+  lunch_start time,
+  dinner boolean not null default false,
+  dinner_start time,
+  note text default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique(user_id, work_date)
+);
+
+-- 5. TABELLA AVVISI GIORNALIERI (visibili solo ai dipendenti che lavorano quel giorno)
+create table if not exists public.day_notices (
+  work_date date primary key,
+  message text not null,
+  updated_at timestamptz not null default now()
+);
+
+-- 6. TABELLA PAGAMENTI MENSILI (Stato Pagato, Acconti, Bonus/Extra)
 create table if not exists public.monthly_payments (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
@@ -58,9 +82,12 @@ create table if not exists public.monthly_payments (
   unique(user_id, year_month)
 );
 
--- Indici utili per query mensili veloci
+-- Indici utili per query mensili e settimanali veloci
 create index if not exists idx_shifts_work_date on public.shifts(work_date);
 create index if not exists idx_shifts_user_date on public.shifts(user_id, work_date);
+create index if not exists idx_shifts_status on public.shifts(status);
+create index if not exists idx_scheduled_work_date on public.scheduled_shifts(work_date);
+create index if not exists idx_scheduled_user_date on public.scheduled_shifts(user_id, work_date);
 create index if not exists idx_monthly_payments_ym on public.monthly_payments(year_month);
 
 -- ============================================================================
@@ -78,6 +105,91 @@ as $$
     select 1 from public.profiles
     where id = auth.uid() and role = 'admin' and is_active = true
   );
+$$;
+
+-- Controlla se l'utente corrente può pianificare i turni (admin oppure super)
+create or replace function public.is_scheduler()
+returns boolean
+language sql
+security definer
+stable
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role in ('admin', 'super') and is_active = true
+  );
+$$;
+
+-- Restituisce solo nome/reparto dei dipendenti attivi per la pianificazione turni
+-- (così un dipendente "Super" può fare i turni SENZA vedere le paghe orarie dei colleghi!)
+create or replace function public.get_schedulable_employees()
+returns table (id uuid, full_name text, department text, is_active boolean)
+language plpgsql
+security definer
+stable
+as $$
+begin
+  if not public.is_scheduler() then
+    raise exception 'Non autorizzato';
+  end if;
+  return query
+    select p.id, p.full_name, p.department, p.is_active
+    from public.profiles p
+    where p.role <> 'admin' and p.is_active = true
+    order by p.full_name;
+end;
+$$;
+
+-- Restituisce gli straordinari in attesa di conferma (per Admin e Super, senza esporre paghe)
+create or replace function public.get_pending_extra_shifts()
+returns table (
+  id uuid,
+  user_id uuid,
+  work_date date,
+  lunch_start time,
+  lunch_end time,
+  dinner_start time,
+  dinner_end time,
+  total_hours numeric,
+  notes text,
+  full_name text,
+  department text
+)
+language plpgsql
+security definer
+stable
+as $$
+begin
+  if not public.is_scheduler() then
+    raise exception 'Non autorizzato';
+  end if;
+  return query
+    select s.id, s.user_id, s.work_date, s.lunch_start, s.lunch_end,
+           s.dinner_start, s.dinner_end, s.total_hours, s.notes,
+           p.full_name, p.department
+    from public.shifts s
+    join public.profiles p on p.id = s.user_id
+    where s.status = 'pending_approval'
+    order by s.work_date desc;
+end;
+$$;
+
+-- Approva o rifiuta uno straordinario (accessibile ad Admin e Super)
+create or replace function public.review_extra_shift(p_shift_id uuid, p_approve boolean)
+returns void
+language plpgsql
+security definer
+as $$
+begin
+  if not public.is_scheduler() then
+    raise exception 'Non autorizzato';
+  end if;
+  update public.shifts
+  set status = case when p_approve then 'approved' else 'rejected' end,
+      updated_at = now(),
+      updated_by_admin = true
+  where id = p_shift_id;
+end;
 $$;
 
 -- Controlla se l'utente corrente è attivo
@@ -123,7 +235,11 @@ declare
   emp_rate numeric(8,2);
   lunch_h numeric(5,2);
   dinner_h numeric(5,2);
+  is_sched boolean;
+  caller_admin boolean;
 begin
+  caller_admin := public.is_admin();
+
   -- Validazione Pranzo (non passa mezzanotte, max 8 ore)
   if new.lunch_start is not null and new.lunch_end is not null then
     if new.lunch_end <= new.lunch_start then
@@ -154,7 +270,27 @@ begin
 
   new.total_hours := lunch_h + dinner_h;
   new.updated_at := now();
-  new.updated_by_admin := public.is_admin();
+  new.updated_by_admin := caller_admin;
+
+  -- Controllo automatico Turno Regolare vs Straordinario (impossibile da aggirare dal client)
+  if not caller_admin then
+    select exists (
+      select 1 from public.scheduled_shifts
+      where user_id = new.user_id
+        and work_date = new.work_date
+        and (new.lunch_start is null or lunch = true)
+        and (new.dinner_start is null or dinner = true)
+        and (lunch = true or dinner = true)
+    ) into is_sched;
+
+    if is_sched then
+      new.is_extra := false;
+      new.status := 'approved';
+    else
+      new.is_extra := true;
+      new.status := 'pending_approval';
+    end if;
+  end if;
 
   -- Fotografa la paga oraria del dipendente al momento dell'inserimento
   if tg_op = 'INSERT' or new.hourly_rate_snapshot is null or new.hourly_rate_snapshot = 0 then
@@ -218,6 +354,8 @@ $$;
 alter table public.profiles enable row level security;
 alter table public.invites enable row level security;
 alter table public.shifts enable row level security;
+alter table public.scheduled_shifts enable row level security;
+alter table public.day_notices enable row level security;
 alter table public.monthly_payments enable row level security;
 
 -- PROFILES:
@@ -286,6 +424,41 @@ for delete using (
 drop policy if exists "shifts_admin_all" on public.shifts;
 create policy "shifts_admin_all" on public.shifts
 for all using (public.is_admin()) with check (public.is_admin());
+
+-- SCHEDULED SHIFTS (Pianificazione settimanale del Capo o dei dipendenti Super):
+-- Dipendente attivo vede i propri turni assegnati; Admin e Super gestiscono tutto
+drop policy if exists "scheduled_select" on public.scheduled_shifts;
+create policy "scheduled_select" on public.scheduled_shifts
+for select using (
+  (user_id = auth.uid() and public.is_active_user())
+  or public.is_scheduler()
+);
+
+drop policy if exists "scheduled_admin_all" on public.scheduled_shifts;
+drop policy if exists "scheduled_scheduler_all" on public.scheduled_shifts;
+create policy "scheduled_scheduler_all" on public.scheduled_shifts
+for all using (public.is_scheduler()) with check (public.is_scheduler());
+
+-- DAY NOTICES (Avvisi giornalieri del Capo/Super):
+-- Admin/Super vedono e gestiscono tutto; il dipendente vede SOLO gli avvisi dei giorni in cui lavora
+drop policy if exists "notices_select" on public.day_notices;
+create policy "notices_select" on public.day_notices
+for select using (
+  public.is_scheduler()
+  or (
+    public.is_active_user()
+    and exists (
+      select 1 from public.scheduled_shifts sc
+      where sc.user_id = auth.uid()
+        and sc.work_date = day_notices.work_date
+        and (sc.lunch = true or sc.dinner = true)
+    )
+  )
+);
+
+drop policy if exists "notices_scheduler_all" on public.day_notices;
+create policy "notices_scheduler_all" on public.day_notices
+for all using (public.is_scheduler()) with check (public.is_scheduler());
 
 -- MONTHLY PAYMENTS:
 -- Il dipendente può leggere lo stato di pagamento del proprio mese; l'admin gestisce tutto

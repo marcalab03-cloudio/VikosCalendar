@@ -9,8 +9,11 @@ const state = {
   user: null,
   empYear: new Date().getFullYear(),
   empMonth: new Date().getMonth(),
+  empAnnYear: new Date().getFullYear(),
+  empWeekMonday: TU.getMondayOfWeek(new Date()),
   admYear: new Date().getFullYear(),
   admMonth: new Date().getMonth(),
+  admWeekMonday: TU.getMondayOfWeek(new Date()),
   annYear: new Date().getFullYear(),
   admEmployees: [],
   admMonthShifts: [],
@@ -96,6 +99,32 @@ function formatDayLabel(dateISO) {
   return dt.toLocaleDateString('it-IT', { weekday: 'short', day: '2-digit', month: 'short' });
 }
 
+function formatWeekRangeLabel(mondayDate) {
+  const days = TU.getWeekDays(mondayDate);
+  const fmt = (iso) => {
+    const [, m, d] = iso.split('-');
+    return `${d}/${m}`;
+  };
+  return `${fmt(days[0])} – ${fmt(days[6])}`;
+}
+
+function isShiftApproved(s) {
+  return !s.status || s.status === 'approved';
+}
+
+function getShiftLongWarning(s) {
+  const hasLunch = Boolean(s.lunch_start && s.lunch_end);
+  const hasDinner = Boolean(s.dinner_start && s.dinner_end);
+  const h = Number(s.total_hours || 0);
+  if (hasLunch && hasDinner) {
+    return h > 12 ? '⚠️ >12h' : null;
+  }
+  if (hasLunch || hasDinner) {
+    return h > 8 ? '⚠️ >8h' : null;
+  }
+  return null;
+}
+
 function openModal(id) {
   $(id).classList.remove('hidden');
 }
@@ -119,15 +148,44 @@ function buildTimeOptions(startH, endH) {
   return options;
 }
 
+const LUNCH_TIME_OPTS = buildTimeOptions(10, 17);
+const DINNER_TIME_OPTS = buildTimeOptions(17, 3);
+
 function populateTimeSelects() {
-  const lunchOpts = buildTimeOptions(10, 17);
-  const dinnerOpts = buildTimeOptions(17, 3);
   const renderOpts = (arr) => arr.map((t) => `<option value="${t}">${t}</option>`).join('');
 
-  $('lunch-start').innerHTML = renderOpts(lunchOpts);
-  $('lunch-end').innerHTML = renderOpts(lunchOpts);
-  $('dinner-start').innerHTML = renderOpts(dinnerOpts);
-  $('dinner-end').innerHTML = renderOpts(dinnerOpts);
+  // Inizio Pranzo: fino alle 16:45 (così c'è sempre almeno un orario di fine valido)
+  $('lunch-start').innerHTML = renderOpts(LUNCH_TIME_OPTS.slice(0, -1));
+  // Inizio Cena: fino alle 02:45
+  $('dinner-start').innerHTML = renderOpts(DINNER_TIME_OPTS.slice(0, -1));
+  syncEndSelectOptions('lunch');
+  syncEndSelectOptions('dinner');
+}
+
+// Filtra la tendina di fine turno mostrando SOLO gli orari strettamente successivi all'inizio
+function syncEndSelectOptions(slot, preferredEnd = null) {
+  const startEl = $(slot === 'lunch' ? 'lunch-start' : 'dinner-start');
+  const endEl = $(slot === 'lunch' ? 'lunch-end' : 'dinner-end');
+  const allOpts = slot === 'lunch' ? LUNCH_TIME_OPTS : DINNER_TIME_OPTS;
+  const maxHours = slot === 'lunch' ? 8 : 10;
+
+  const startVal = startEl.value;
+  const startIdx = allOpts.indexOf(startVal);
+  const prevEnd = preferredEnd || endEl.value;
+
+  const validEnds = allOpts.slice(startIdx + 1).filter((t) => {
+    const h = TU.calcIntervalHours(startVal, t, slot === 'dinner');
+    return h > 0 && h <= maxHours;
+  });
+
+  endEl.innerHTML = validEnds.map((t) => `<option value="${t}">${t}</option>`).join('');
+  if (prevEnd && validEnds.includes(prevEnd)) {
+    endEl.value = prevEnd;
+  } else if (validEnds.length > 0) {
+    // Default sensato (~3.5h per pranzo, ~4.5h per cena, altrimenti l'ultimo valido)
+    const targetIdx = Math.min(validEnds.length - 1, slot === 'lunch' ? 13 : 17);
+    endEl.value = validEnds[targetIdx];
+  }
 }
 
 // ============================================================================
@@ -168,36 +226,154 @@ async function enterApp(user) {
   $('auth-view').classList.add('hidden');
   $('app-view').classList.remove('hidden');
 
-  const roleText = user.role === 'admin' ? 'Capo / Admin' : `${user.department.toUpperCase()}`;
+  const roleText = user.role === 'admin'
+    ? 'Capo / Admin'
+    : user.role === 'super'
+      ? `${user.department.toUpperCase()} • ⭐ SUPER`
+      : `${user.department.toUpperCase()}`;
   $('user-badge').textContent = `${user.full_name} • ${roleText}`;
 
+  const schedTabEl = $('admin-schedule-tab');
+  const pendingAlertsEl = $('admin-pending-alerts');
   if (user.role === 'admin') {
+    // Riporta alert e foglio turni dentro admin-view se erano stati spostati nella vista Super
+    const adminView = $('admin-view');
+    const adminNav = adminView.querySelector('.admin-nav');
+    if (pendingAlertsEl.parentElement !== adminView) {
+      adminView.insertAdjacentElement('afterbegin', pendingAlertsEl);
+    }
+    if (schedTabEl.parentElement !== adminView) {
+      adminNav.insertAdjacentElement('afterend', schedTabEl);
+    }
     $('employee-view').classList.add('hidden');
     $('admin-view').classList.remove('hidden');
-    await renderAdminSummary();
+    switchAdminTab('summary');
+    await Promise.all([renderPendingAlerts(), renderAdminSummary()]);
   } else {
     $('admin-view').classList.add('hidden');
     $('employee-view').classList.remove('hidden');
-    await renderEmployeeMonth();
+    const isSuper = user.role === 'super';
+    $('emp-nav').classList.toggle('admin-nav-3', isSuper);
+    $('nav-emp-schedule').classList.toggle('hidden', !isSuper);
+    switchEmployeeTab('mine');
+    await Promise.all([renderEmployeeWeek(), renderEmployeeMonth()]);
+    if (isSuper) {
+      // Monta subito l'alert straordinari visibile anche al Super
+      const superMount = $('super-schedule-mount');
+      if (pendingAlertsEl.parentElement !== superMount) {
+        superMount.insertAdjacentElement('afterbegin', pendingAlertsEl);
+      }
+      await renderPendingAlerts();
+    }
   }
 }
 
 // ============================================================================
 // VISTA DIPENDENTE
 // ============================================================================
+async function renderEmployeeWeek() {
+  const days = TU.getWeekDays(state.empWeekMonday);
+  $('emp-week-label').textContent = formatWeekRangeLabel(state.empWeekMonday);
+
+  const [scheduled, notices] = await Promise.all([
+    db.getUserScheduledRange(state.user.id, days[0], days[6]),
+    db.getNoticesRange(days[0], days[6])
+  ]);
+  const schedMap = new Map(scheduled.map((sc) => [sc.work_date, sc]));
+  const noticeMap = new Map(notices.map((n) => [n.work_date, n.message]));
+  const todayISO = TU.todayISO();
+
+  const grid = $('emp-week-grid');
+  grid.innerHTML = '';
+  const visibleNotices = [];
+
+  for (const iso of days) {
+    const sc = schedMap.get(iso);
+    const noticeMsg = sc ? noticeMap.get(iso) : null; // visibile SOLO se lavora quel giorno!
+    if (noticeMsg) visibleNotices.push({ iso, msg: noticeMsg });
+
+    const [y, m, d] = iso.split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    const dayShort = dt.toLocaleDateString('it-IT', { weekday: 'short' });
+
+    const cell = document.createElement('div');
+    cell.className = `emp-week-cell ${sc ? 'working' : ''} ${iso === todayISO ? 'today' : ''}`;
+
+    let slotsHtml = '<div class="slot-off">Riposo</div>';
+    if (sc) {
+      const pills = [];
+      if (sc.lunch) {
+        const lt = sc.lunch_start ? ` ${TU.formatTimeShort(sc.lunch_start)}` : '';
+        pills.push(`<span class="slot-pill slot-lunch">☀️${lt || ' Pranzo'}</span>`);
+      }
+      if (sc.dinner) {
+        const dtStr = sc.dinner_start ? ` ${TU.formatTimeShort(sc.dinner_start)}` : '';
+        pills.push(`<span class="slot-pill slot-dinner">🌙${dtStr || ' Cena'}</span>`);
+      }
+      if (noticeMsg) {
+        pills.push('<span class="slot-pill slot-notice">📢 Avviso</span>');
+      }
+      slotsHtml = `<div class="emp-week-slots">${pills.join('')}</div>`;
+    }
+
+    cell.innerHTML = `
+      <div class="emp-week-day">${dayShort}</div>
+      <div class="emp-week-date">${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}</div>
+      ${slotsHtml}
+    `;
+
+    // Se è oggi o ieri, cliccando apre subito l'inserimento (regolare se in turno, straordinario se era di riposo!)
+    if (TU.isEditableByEmployee(iso)) {
+      cell.style.cursor = 'pointer';
+      cell.title = sc ? 'Tocca per inserire le ore lavorate' : 'Tocca per richiedere un turno straordinario';
+      cell.addEventListener('click', async () => {
+        const shifts = await db.getUserShifts(state.user.id, y, m - 1);
+        const existing = shifts.find((s) => s.work_date === iso) || null;
+        openShiftModal({
+          userId: state.user.id,
+          empName: state.user.full_name,
+          workDate: iso,
+          rate: Number(existing?.hourly_rate_snapshot || state.user.hourly_rate || 0),
+          isAdminOverride: false,
+          isExtraRequest: !sc,
+          scheduledHint: sc || null,
+          existingShift: existing
+        });
+      });
+    }
+
+    grid.appendChild(cell);
+  }
+
+  const noticesBox = $('emp-week-notices');
+  if (visibleNotices.length > 0) {
+    noticesBox.classList.remove('hidden');
+    noticesBox.innerHTML = visibleNotices
+      .map((n) => `<div class="week-notice-item"><strong>📢 ${formatDayLabel(n.iso)}:</strong> ${escapeHtml(n.msg)}</div>`)
+      .join('');
+  } else {
+    noticesBox.classList.add('hidden');
+    noticesBox.innerHTML = '';
+  }
+}
+
 async function renderEmployeeMonth() {
   $('emp-month-label').textContent = formatMonthTitle(state.empYear, state.empMonth);
   $('emp-kpi-rate').textContent = `${Number(state.user.hourly_rate || 0).toLocaleString('it-IT', { minimumFractionDigits: 2 })} €/h`;
 
-  const [shifts, payment] = await Promise.all([
+  const { start, end, lastDay } = TU.getMonthRange(state.empYear, state.empMonth);
+  const [shifts, payment, scheduled] = await Promise.all([
     db.getUserShifts(state.user.id, state.empYear, state.empMonth),
-    db.getUserMonthPayment(state.user.id, state.empYear, state.empMonth)
+    db.getUserMonthPayment(state.user.id, state.empYear, state.empMonth),
+    db.getUserScheduledRange(state.user.id, start, end)
   ]);
   const shiftMap = new Map(shifts.map((s) => [s.work_date, s]));
+  const schedMap = new Map(scheduled.map((sc) => [sc.work_date, sc]));
 
   let totalHours = 0;
   let totalEarn = 0;
   for (const s of shifts) {
+    if (!isShiftApproved(s)) continue; // conta solo turni approvati
     const h = Number(s.total_hours || 0);
     const rate = Number(s.hourly_rate_snapshot || state.user.hourly_rate || 0);
     totalHours += h;
@@ -230,8 +406,7 @@ async function renderEmployeeMonth() {
     payBanner.classList.add('hidden');
   }
 
-  // Costruisci elenco giorni (in ordine inverso: i più recenti in alto!)
-  const { lastDay } = TU.getMonthRange(state.empYear, state.empMonth);
+  // Mostra SOLO i giorni del mese (fino a oggi) in cui il dipendente era in turno oppure ha già un turno/straordinario
   const todayISO = TU.todayISO();
   const listEl = $('emp-days-list');
   listEl.innerHTML = '';
@@ -239,26 +414,37 @@ async function renderEmployeeMonth() {
   const daysToShow = [];
   for (let d = lastDay; d >= 1; d--) {
     const iso = `${state.empYear}-${String(state.empMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    if (iso > todayISO) continue; // non mostrare giorni futuri
-    daysToShow.push(iso);
+    if (iso > todayISO) continue;
+    if (schedMap.has(iso) || shiftMap.has(iso)) {
+      daysToShow.push(iso);
+    }
   }
 
   if (daysToShow.length === 0) {
-    listEl.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun giorno disponibile in questo mese.</p>';
+    listEl.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun turno assegnato o lavorato finora in questo mese.</p>';
     return;
   }
 
   for (const iso of daysToShow) {
     const shift = shiftMap.get(iso);
+    const sched = schedMap.get(iso);
     const editable = TU.isEditableByEmployee(iso);
     const row = document.createElement('div');
     row.className = `day-row ${editable ? 'editable' : 'locked'} ${shift ? 'has-shift' : ''}`;
 
-    const badge = editable
-      ? '<span class="badge badge-open">Modificabile (24h)</span>'
+    let statusBadge = editable
+      ? '<span class="badge badge-open">Inserisci/Modifica (24h)</span>'
       : '<span class="badge badge-lock">🔒 Bloccato</span>';
 
-    let shiftDesc = '<span class="muted">Nessun turno inserito</span>';
+    if (shift?.status === 'pending_approval') {
+      statusBadge = '<span class="badge badge-pending">⏳ Straordinario in attesa del Capo</span>';
+    } else if (shift?.status === 'rejected') {
+      statusBadge = '<span class="badge badge-rejected">❌ Straordinario rifiutato</span>';
+    } else if (shift?.is_extra) {
+      statusBadge += ' <span class="badge badge-paid">⚡ Straordinario confermato</span>';
+    }
+
+    let shiftDesc = '';
     let rightHtml = '<div class="day-hours muted">—</div>';
 
     if (shift) {
@@ -276,15 +462,19 @@ async function renderEmployeeMonth() {
 
       const h = Number(shift.total_hours || 0);
       const rate = Number(shift.hourly_rate_snapshot || state.user.hourly_rate || 0);
-      rightHtml = `
-        <div class="day-hours">${h.toFixed(2)} h</div>
-        <div class="day-earn">${TU.formatEur(h * rate)}</div>
-      `;
+      rightHtml = isShiftApproved(shift)
+        ? `<div class="day-hours">${h.toFixed(2)} h</div><div class="day-earn">${TU.formatEur(h * rate)}</div>`
+        : `<div class="day-hours muted">${h.toFixed(2)} h</div><div class="muted small-text">${shift.status === 'pending_approval' ? 'In attesa' : 'Non contato'}</div>`;
+    } else if (sched) {
+      const sp = [];
+      if (sched.lunch) sp.push(`☀️ Pranzo (dalle ${TU.formatTimeShort(sched.lunch_start || '10:00')})`);
+      if (sched.dinner) sp.push(`🌙 Cena (dalle ${TU.formatTimeShort(sched.dinner_start || '18:30')})`);
+      shiftDesc = `<span class="muted">In turno: ${sp.join(' + ')} — <strong>tocca per inserire fine turno</strong></span>`;
     }
 
     row.innerHTML = `
       <div class="day-main">
-        <div class="day-title">${formatDayLabel(iso)} ${badge}</div>
+        <div class="day-title">${formatDayLabel(iso)} ${statusBadge}</div>
         <div class="day-shifts-text">${shiftDesc}</div>
       </div>
       <div class="day-right">${rightHtml}</div>
@@ -298,6 +488,7 @@ async function renderEmployeeMonth() {
           workDate: iso,
           rate: Number(shift?.hourly_rate_snapshot || state.user.hourly_rate || 0),
           isAdminOverride: false,
+          scheduledHint: sched || null,
           existingShift: shift || null
         });
       });
@@ -311,9 +502,255 @@ async function renderEmployeeMonth() {
   }
 }
 
+function switchEmployeeTab(tabName) {
+  $('nav-emp-mine').classList.toggle('active', tabName === 'mine');
+  $('nav-emp-annual').classList.toggle('active', tabName === 'annual');
+  $('nav-emp-schedule').classList.toggle('active', tabName === 'schedule');
+
+  $('emp-personal-section').classList.toggle('hidden', tabName !== 'mine');
+  $('emp-annual-section').classList.toggle('hidden', tabName !== 'annual');
+  $('super-schedule-mount').classList.toggle('hidden', tabName !== 'schedule');
+}
+
+async function renderEmployeeAnnual() {
+  $('emp-year-label').textContent = `Anno ${state.empAnnYear}`;
+
+  const [shifts, payments] = await Promise.all([
+    db.getUserYearShifts(state.user.id, state.empAnnYear),
+    db.getUserYearPayments(state.user.id, state.empAnnYear)
+  ]);
+
+  const payMap = new Map(payments.map((p) => [p.year_month, p]));
+  const monthsData = Array.from({ length: 12 }, (_, m) => ({
+    monthIndex: m,
+    days: 0,
+    hours: 0,
+    euro: 0
+  }));
+
+  let totH = 0;
+  let totEur = 0;
+
+  for (const s of shifts) {
+    if (!isShiftApproved(s)) continue;
+    const mIdx = Number(s.work_date.split('-')[1]) - 1;
+    const h = Number(s.total_hours || 0);
+    const rate = Number(s.hourly_rate_snapshot || state.user.hourly_rate || 0);
+    const eur = h * rate;
+    monthsData[mIdx].days += 1;
+    monthsData[mIdx].hours += h;
+    monthsData[mIdx].euro += eur;
+    totH += h;
+    totEur += eur;
+  }
+
+  // Aggiungi eventuali bonus ai guadagni totali dell'anno
+  let workedMonths = 0;
+  const listEl = $('emp-ann-months-list');
+  listEl.innerHTML = '';
+
+  for (let m = 11; m >= 0; m--) {
+    const md = monthsData[m];
+    if (md.days === 0) continue;
+    workedMonths++;
+
+    const ym = TU.yearMonthKey(state.empAnnYear, m);
+    const pay = payMap.get(ym);
+    const bon = Number(pay?.bonus_eur || 0);
+    const adv = Number(pay?.advance_eur || 0);
+    totEur += bon;
+
+    const monthName = new Date(state.empAnnYear, m, 1).toLocaleDateString('it-IT', { month: 'long' });
+    const payBadge = pay?.is_paid
+      ? '<span class="badge badge-paid">✅ Pagato</span>'
+      : '<span class="badge badge-unpaid">⏳ Da pagare</span>';
+
+    const metaParts = [`${md.days} ${md.days === 1 ? 'giorno' : 'giorni'} lavorati`];
+    if (bon > 0) metaParts.push(`Extra +${TU.formatEur(bon)}`);
+    if (adv > 0) metaParts.push(`Acconto -${TU.formatEur(adv)}`);
+
+    const row = document.createElement('div');
+    row.className = 'summary-row';
+    row.innerHTML = `
+      <div>
+        <div class="summary-name" style="text-transform:capitalize;">
+          ${monthName} ${state.empAnnYear} ${payBadge}
+        </div>
+        <div class="summary-meta">${metaParts.join(' • ')}</div>
+      </div>
+      <div class="summary-amounts">
+        <div class="summary-total-eur">${TU.formatEur(md.euro + bon)}</div>
+        <div class="summary-total-h">${md.hours.toFixed(2)} ore</div>
+      </div>
+    `;
+    row.addEventListener('click', async () => {
+      state.empYear = state.empAnnYear;
+      state.empMonth = m;
+      switchEmployeeTab('mine');
+      await renderEmployeeMonth();
+    });
+    listEl.appendChild(row);
+  }
+
+  if (workedMonths === 0) {
+    listEl.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun mese lavorato in questo anno.</p>';
+  }
+
+  $('emp-ann-hours').textContent = `${totH.toFixed(2)} h`;
+  $('emp-ann-earn').textContent = TU.formatEur(totEur);
+  $('emp-ann-months').textContent = String(workedMonths);
+}
+
 // ============================================================================
 // VISTA CAPO (ADMIN)
 // ============================================================================
+async function renderPendingAlerts() {
+  const pending = await db.getPendingExtraShifts();
+  const card = $('admin-pending-alerts');
+  const list = $('pending-alerts-list');
+
+  if (pending.length === 0) {
+    card.classList.add('hidden');
+    return;
+  }
+
+  card.classList.remove('hidden');
+  $('pending-alert-title').textContent = `🔔 ${pending.length} ${pending.length === 1 ? 'turno straordinario' : 'turni straordinari'} in attesa di conferma`;
+  list.innerHTML = '';
+
+  for (const s of pending) {
+    const parts = [];
+    if (s.lunch_start && s.lunch_end) parts.push(`☀️ ${TU.formatTimeShort(s.lunch_start)}–${TU.formatTimeShort(s.lunch_end)}`);
+    if (s.dinner_start && s.dinner_end) parts.push(`🌙 ${TU.formatTimeShort(s.dinner_start)}–${TU.formatTimeShort(s.dinner_end)}`);
+    const empName = s.employee ? s.employee.full_name : 'Dipendente';
+
+    const item = document.createElement('div');
+    item.className = 'pending-item';
+    item.innerHTML = `
+      <div>
+        <strong>${escapeHtml(empName)}</strong> ${s.employee ? deptBadge(s.employee.department) : ''}
+        — <strong>${formatDayLabel(s.work_date)}</strong>
+        <div class="small-text muted">
+          ${parts.join(' • ')} • <strong>${Number(s.total_hours || 0).toFixed(2)} h</strong>
+          ${s.notes ? ` • 📝 ${escapeHtml(s.notes)}` : ''}
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-approve btn-sm" data-review-id="${s.id}" data-approve="true">✅ Approva</button>
+        <button type="button" class="btn btn-danger btn-sm" data-review-id="${s.id}" data-approve="false">❌ Rifiuta</button>
+      </div>
+    `;
+    list.appendChild(item);
+  }
+}
+
+async function renderAdminSchedule() {
+  const days = TU.getWeekDays(state.admWeekMonday);
+  $('adm-week-label').textContent = `Settimana ${formatWeekRangeLabel(state.admWeekMonday)}`;
+
+  const [employees, scheduled, notices] = await Promise.all([
+    db.getSchedulableEmployees(),
+    db.getAllScheduledRange(days[0], days[6]),
+    db.getNoticesRange(days[0], days[6])
+  ]);
+  const noticeMap = new Map(notices.map((n) => [n.work_date, n.message]));
+
+  const deptFilter = $('sched-dept-filter').value;
+  const activeEmps = employees.filter((e) => e.is_active && (deptFilter === 'all' || e.department === deptFilter));
+
+  const schedMap = new Map();
+  for (const sc of scheduled) {
+    schedMap.set(`${sc.user_id}_${sc.work_date}`, sc);
+  }
+
+  const container = $('adm-week-days');
+  container.innerHTML = '';
+  const todayISO = TU.todayISO();
+
+  if (activeEmps.length === 0) {
+    container.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun dipendente attivo in questo reparto.</p>';
+    return;
+  }
+
+  const lunchStartOpts = buildTimeOptions(10, 15);
+  const dinnerStartOpts = buildTimeOptions(17, 22);
+  const makeTimeOptsHtml = (opts, selected) =>
+    opts.map((t) => `<option value="${t}" ${t === selected ? 'selected' : ''}>${t}</option>`).join('');
+
+  for (const iso of days) {
+    let lunchCount = 0;
+    let dinnerCount = 0;
+    for (const emp of activeEmps) {
+      const sc = schedMap.get(`${emp.id}_${iso}`);
+      if (sc?.lunch) lunchCount++;
+      if (sc?.dinner) dinnerCount++;
+    }
+
+    const dayCard = document.createElement('div');
+    dayCard.className = `sched-day-card ${iso === todayISO ? 'today' : ''}`;
+
+    const rowsHtml = activeEmps.map((emp) => {
+      const sc = schedMap.get(`${emp.id}_${iso}`);
+      const lOn = Boolean(sc?.lunch);
+      const dOn = Boolean(sc?.dinner);
+      const lStart = TU.formatTimeShort(sc?.lunch_start || '10:00');
+      const dStart = TU.formatTimeShort(sc?.dinner_start || '18:30');
+
+      const lunchTimeSelect = lOn
+        ? `<select class="sched-time-select" title="Orario inizio Pranzo"
+             data-sched-time="lunch" data-sched-uid="${emp.id}" data-sched-date="${iso}"
+             data-lunch="true" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">
+             ${makeTimeOptsHtml(lunchStartOpts, lStart)}
+           </select>`
+        : '';
+
+      const dinnerTimeSelect = dOn
+        ? `<select class="sched-time-select" title="Orario inizio Cena"
+             data-sched-time="dinner" data-sched-uid="${emp.id}" data-sched-date="${iso}"
+             data-lunch="${lOn}" data-dinner="true" data-lunch-start="${lStart}" data-dinner-start="${dStart}">
+             ${makeTimeOptsHtml(dinnerStartOpts, dStart)}
+           </select>`
+        : '';
+
+      return `
+        <div class="sched-emp-row">
+          <div>
+            <strong>${escapeHtml(emp.full_name)}</strong> ${deptBadge(emp.department)}
+          </div>
+          <div class="sched-toggle-group">
+            <span class="sched-slot-wrap">
+              <button type="button" class="sched-toggle ${lOn ? 'active-lunch' : ''}"
+                data-sched-uid="${emp.id}" data-sched-date="${iso}" data-sched-slot="lunch"
+                data-lunch="${lOn}" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">☀️ Pranzo</button>
+              ${lunchTimeSelect}
+            </span>
+            <span class="sched-slot-wrap">
+              <button type="button" class="sched-toggle ${dOn ? 'active-dinner' : ''}"
+                data-sched-uid="${emp.id}" data-sched-date="${iso}" data-sched-slot="dinner"
+                data-lunch="${lOn}" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">🌙 Cena</button>
+              ${dinnerTimeSelect}
+            </span>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const dayNotice = noticeMap.get(iso) || '';
+    dayCard.innerHTML = `
+      <div class="sched-day-head">
+        <span class="sched-day-title">${formatDayLabel(iso)} ${iso === todayISO ? '<span class="badge badge-open">Oggi</span>' : ''}</span>
+        <span class="muted small-text">☀️ Pranzo: <strong>${lunchCount}</strong> • 🌙 Cena: <strong>${dinnerCount}</strong></span>
+      </div>
+      <div class="sched-notice-bar">
+        <input type="text" class="sched-notice-input" data-notice-input="${iso}" value="${escapeHtml(dayNotice)}" placeholder="📢 Avviso per chi lavora questo giorno (opzionale)..." maxlength="160" />
+        <button type="button" class="btn btn-secondary btn-sm" data-save-notice="${iso}">Salva avviso</button>
+      </div>
+      <div class="sched-emp-grid">${rowsHtml}</div>
+    `;
+    container.appendChild(dayCard);
+  }
+}
+
 async function renderAdminSummary() {
   $('adm-month-label').textContent = formatMonthTitle(state.admYear, state.admMonth);
 
@@ -362,11 +799,12 @@ async function renderAdminSummary() {
     let hasNotes = false;
 
     for (const s of empShifts) {
+      if (!isShiftApproved(s)) continue;
       const h = Number(s.total_hours || 0);
       const r = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
       empHours += h;
       empEuro += h * r;
-      if (h > 10) hasLongShift = true;
+      if (getShiftLongWarning(s)) hasLongShift = true;
       if (s.notes && s.notes.trim()) hasNotes = true;
     }
 
@@ -381,7 +819,7 @@ async function renderAdminSummary() {
     const payBadge = pay?.is_paid
       ? '<span class="badge badge-paid">✅ Pagato</span>'
       : (empShifts.length > 0 ? '<span class="badge badge-unpaid">⏳ Da pagare</span>' : '');
-    const warnBadge = hasLongShift ? '<span class="badge badge-warn">⚠️ Turno &gt;10h</span>' : '';
+    const warnBadge = hasLongShift ? '<span class="badge badge-warn">⚠️ Turno lungo</span>' : '';
     const notesBadge = hasNotes ? '<span class="badge badge-open">📝 Note</span>' : '';
 
     const extraMeta = [];
@@ -457,8 +895,10 @@ async function refreshEmployeeDetailList() {
   for (const s of shifts) {
     const h = Number(s.total_hours || 0);
     const rate = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
-    totH += h;
-    totEur += h * rate;
+    if (isShiftApproved(s)) {
+      totH += h;
+      totEur += h * rate;
+    }
 
     const parts = [];
     if (s.lunch_start && s.lunch_end) parts.push(`☀️ ${TU.formatTimeShort(s.lunch_start)}–${TU.formatTimeShort(s.lunch_end)}`);
@@ -468,19 +908,27 @@ async function refreshEmployeeDetailList() {
     const auditStr = s.updated_at
       ? `Salvato ${TU.formatDateTimeShort(s.updated_at)}${s.updated_by_admin ? ' (Capo)' : ''}`
       : '';
-    const longWarn = h > 10 ? '<span class="badge badge-warn">⚠️ &gt;10h</span>' : '';
+    const longWarnText = getShiftLongWarning(s);
+    const longWarn = longWarnText ? `<span class="badge badge-warn">${longWarnText}</span>` : '';
+    const extraBadge = s.status === 'pending_approval'
+      ? '<span class="badge badge-pending">⏳ Straordinario in attesa</span>'
+      : s.status === 'rejected'
+        ? '<span class="badge badge-rejected">❌ Rifiutato</span>'
+        : s.is_extra
+          ? '<span class="badge badge-paid">⚡ Straordinario</span>'
+          : '';
 
     const row = document.createElement('div');
     row.className = 'day-row editable has-shift';
     row.innerHTML = `
       <div class="day-main">
-        <div class="day-title">${formatDayLabel(s.work_date)} <span class="badge badge-open">Modifica Admin</span> ${longWarn}</div>
+        <div class="day-title">${formatDayLabel(s.work_date)} <span class="badge badge-open">Modifica Admin</span> ${extraBadge} ${longWarn}</div>
         <div class="day-shifts-text">${parts.join(' • ')} (${TU.formatEur(rate)}/h)</div>
         ${auditStr ? `<div class="muted small-text">${auditStr}</div>` : ''}
       </div>
       <div class="day-right">
         <div class="day-hours">${h.toFixed(2)} h</div>
-        <div class="day-earn">${TU.formatEur(h * rate)}</div>
+        <div class="day-earn">${isShiftApproved(s) ? TU.formatEur(h * rate) : 'Non contato'}</div>
       </div>
     `;
     row.addEventListener('click', () => {
@@ -551,6 +999,7 @@ async function renderAdminAnnual() {
   let yearEuro = 0;
 
   for (const s of filteredShifts) {
+    if (!isShiftApproved(s)) continue;
     const emp = empMap.get(s.user_id);
     if (!emp) continue;
     const monthIndex = Number(s.work_date.split('-')[1]) - 1;
@@ -672,10 +1121,12 @@ async function renderAdminAnnual() {
 }
 
 function switchAdminTab(tabName) {
+  $('nav-schedule').classList.toggle('active', tabName === 'schedule');
   $('nav-summary').classList.toggle('active', tabName === 'summary');
   $('nav-annual').classList.toggle('active', tabName === 'annual');
   $('nav-employees').classList.toggle('active', tabName === 'employees');
 
+  $('admin-schedule-tab').classList.toggle('hidden', tabName !== 'schedule');
   $('admin-summary-tab').classList.toggle('hidden', tabName !== 'summary');
   $('admin-annual-tab').classList.toggle('hidden', tabName !== 'annual');
   $('admin-employees-tab').classList.toggle('hidden', tabName !== 'employees');
@@ -731,12 +1182,13 @@ async function renderAdminEmployees() {
         <div class="summary-name">
           ${escapeHtml(emp.full_name)}
           ${deptBadge(emp.department)}
+          ${emp.role === 'super' ? '<span class="badge badge-super">⭐ Super</span>' : ''}
           ${emp.is_active ? '' : '<span class="badge badge-archived">Archiviato</span>'}
         </div>
         <div class="muted small-text">${escapeHtml(emp.email)} • Paga oraria: <strong>${TU.formatEur(emp.hourly_rate)}/h</strong></div>
       </div>
       <div class="btn-row">
-        <button type="button" class="btn btn-secondary btn-sm" data-edit-emp="${emp.id}">Modifica paga</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-edit-emp="${emp.id}">Modifica</button>
         <button type="button" class="btn ${emp.is_active ? 'btn-danger' : 'btn-primary'} btn-sm" data-toggle-emp="${emp.id}" data-next-active="${!emp.is_active}">
           ${emp.is_active ? 'Archivia' : 'Riattiva'}
         </button>
@@ -752,25 +1204,73 @@ async function renderAdminEmployees() {
 function openShiftModal(target) {
   state.shiftTarget = target;
   const s = target.existingShift;
+  const hint = target.scheduledHint || null;
 
-  $('shift-modal-title').textContent = `Turno del ${formatDayLabel(target.workDate)}`;
-  $('shift-modal-subtitle').textContent = target.isAdminOverride
-    ? `Dipendente: ${target.empName} (Modifica Admin)`
-    : 'Inserisci gli orari di Pranzo e/o Cena';
+  const isExtraMode = Boolean(target.isExtraRequest);
+  $('shift-extra-banner').classList.toggle('hidden', !isExtraMode);
+  $('shift-date-picker-row').classList.toggle('hidden', !isExtraMode);
+
+  if (isExtraMode) {
+    const todayISO = TU.todayISO();
+    const yestISO = TU.yesterdayISO();
+    $('shift-extra-date').innerHTML = `
+      <option value="${todayISO}">Oggi — ${formatDayLabel(todayISO)}</option>
+      <option value="${yestISO}">Ieri — ${formatDayLabel(yestISO)}</option>
+    `;
+    $('shift-extra-date').value = target.workDate || todayISO;
+    $('shift-modal-title').textContent = 'Richiesta Turno Straordinario';
+    $('shift-modal-subtitle').textContent = 'Verrà inviato al Capo per approvazione manuale';
+  } else {
+    $('shift-modal-title').textContent = `Turno del ${formatDayLabel(target.workDate)}`;
+    $('shift-modal-subtitle').textContent = target.isAdminOverride
+      ? `Dipendente: ${target.empName} (Modifica Admin)`
+      : 'Inserisci gli orari effettivi di Pranzo e/o Cena';
+  }
   $('shift-error').classList.add('hidden');
 
-  const hasLunch = Boolean(s && s.lunch_start && s.lunch_end);
-  const hasDinner = Boolean(s && s.dinner_start && s.dinner_end);
+  const isScheduledEmployeeMode = !target.isAdminOverride && !isExtraMode && Boolean(hint);
+
+  const hasLunch = isScheduledEmployeeMode
+    ? Boolean(hint.lunch)
+    : (s ? Boolean(s.lunch_start && s.lunch_end) : Boolean(hint?.lunch));
+  const hasDinner = isScheduledEmployeeMode
+    ? Boolean(hint.dinner)
+    : (s ? Boolean(s.dinner_start && s.dinner_end) : Boolean(hint?.dinner));
+
+  // Nei turni pianificati dal Capo: mostra SOLO i blocchi assegnati senza checkbox da spuntare
+  $('lunch-block').classList.toggle('hidden', isScheduledEmployeeMode && !hasLunch);
+  $('dinner-block').classList.toggle('hidden', isScheduledEmployeeMode && !hasDinner);
+  $('chk-lunch').classList.toggle('hidden', isScheduledEmployeeMode);
+  $('chk-dinner').classList.toggle('hidden', isScheduledEmployeeMode);
+
+  // Se era in turno solo a Pranzo o solo a Cena, permette di aggiungere l'altro turno come straordinario
+  const addSlotBtn = $('btn-add-missing-slot');
+  if (isScheduledEmployeeMode && (hasLunch !== hasDinner)) {
+    const missingLabel = hasLunch ? 'Cena' : 'Pranzo';
+    addSlotBtn.textContent = `⚡ Hai lavorato anche a ${missingLabel} (straordinario)? Aggiungilo`;
+    addSlotBtn.dataset.missingSlot = hasLunch ? 'dinner' : 'lunch';
+    addSlotBtn.classList.remove('hidden');
+  } else {
+    addSlotBtn.classList.add('hidden');
+  }
+
+  if (isScheduledEmployeeMode) {
+    $('shift-modal-subtitle').textContent = 'Orario di inizio precompilato dal Capo (modificabile se sei entrato prima): scegli l\'orario di fine';
+  }
 
   $('chk-lunch').checked = hasLunch;
   $('lunch-times').classList.toggle('hidden', !hasLunch);
-  $('lunch-start').value = hasLunch ? TU.formatTimeShort(s.lunch_start) : '11:30';
-  $('lunch-end').value = hasLunch ? TU.formatTimeShort(s.lunch_end) : '15:00';
+  $('lunch-start').value = (s && s.lunch_start)
+    ? TU.formatTimeShort(s.lunch_start)
+    : TU.formatTimeShort(hint?.lunch_start || '10:00');
+  syncEndSelectOptions('lunch', (s && s.lunch_end) ? TU.formatTimeShort(s.lunch_end) : '15:00');
 
   $('chk-dinner').checked = hasDinner;
   $('dinner-times').classList.toggle('hidden', !hasDinner);
-  $('dinner-start').value = hasDinner ? TU.formatTimeShort(s.dinner_start) : '18:30';
-  $('dinner-end').value = hasDinner ? TU.formatTimeShort(s.dinner_end) : '23:30';
+  $('dinner-start').value = (s && s.dinner_start)
+    ? TU.formatTimeShort(s.dinner_start)
+    : TU.formatTimeShort(hint?.dinner_start || '18:30');
+  syncEndSelectOptions('dinner', (s && s.dinner_end) ? TU.formatTimeShort(s.dinner_end) : '23:30');
 
   $('shift-notes').value = s?.notes || '';
   $('btn-delete-shift').classList.toggle('hidden', !s || Boolean(target.isTemplateOnly));
@@ -907,7 +1407,52 @@ function bindEvents() {
     showAuthView();
   });
 
-  // Dipendente: mese prec/succ + bottoni rapidi oggi/ieri
+  // Dipendente: switch tra "I miei turni", "Annuale" e (se Super) "Pianifica Turni"
+  $('nav-emp-mine').addEventListener('click', async () => {
+    switchEmployeeTab('mine');
+    await Promise.all([renderEmployeeWeek(), renderEmployeeMonth()]);
+  });
+
+  $('nav-emp-annual').addEventListener('click', async () => {
+    switchEmployeeTab('annual');
+    await renderEmployeeAnnual();
+  });
+
+  $('emp-prev-year').addEventListener('click', () => {
+    state.empAnnYear--;
+    renderEmployeeAnnual();
+  });
+  $('emp-next-year').addEventListener('click', () => {
+    state.empAnnYear++;
+    renderEmployeeAnnual();
+  });
+
+  $('nav-emp-schedule').addEventListener('click', async () => {
+    switchEmployeeTab('schedule');
+    const mount = $('super-schedule-mount');
+    const pendingAlertsEl = $('admin-pending-alerts');
+    const schedTabEl = $('admin-schedule-tab');
+    if (pendingAlertsEl.parentElement !== mount) {
+      mount.insertAdjacentElement('afterbegin', pendingAlertsEl);
+    }
+    if (schedTabEl.parentElement !== mount) {
+      mount.appendChild(schedTabEl);
+    }
+    mount.classList.add('stack-lg');
+    schedTabEl.classList.remove('hidden');
+    await Promise.all([renderPendingAlerts(), renderAdminSchedule()]);
+  });
+
+  // Dipendente: settimana prec/succ + mese prec/succ + turno straordinario
+  $('emp-prev-week').addEventListener('click', () => {
+    state.empWeekMonday.setDate(state.empWeekMonday.getDate() - 7);
+    renderEmployeeWeek();
+  });
+  $('emp-next-week').addEventListener('click', () => {
+    state.empWeekMonday.setDate(state.empWeekMonday.getDate() + 7);
+    renderEmployeeWeek();
+  });
+
   $('emp-prev-month').addEventListener('click', () => {
     state.empMonth--;
     if (state.empMonth < 0) { state.empMonth = 11; state.empYear--; }
@@ -920,24 +1465,44 @@ function bindEvents() {
     renderEmployeeMonth();
   });
 
-  const openQuickDate = async (dateISO) => {
-    const [y, m] = dateISO.split('-').map(Number);
-    state.empYear = y;
-    state.empMonth = m - 1;
-    const shifts = await db.getUserShifts(state.user.id, state.empYear, state.empMonth);
-    const existing = shifts.find((s) => s.work_date === dateISO) || null;
+  $('btn-extra-shift').addEventListener('click', () => {
     openShiftModal({
       userId: state.user.id,
       empName: state.user.full_name,
-      workDate: dateISO,
-      rate: Number(existing?.hourly_rate_snapshot || state.user.hourly_rate || 0),
+      workDate: TU.todayISO(),
+      rate: Number(state.user.hourly_rate || 0),
       isAdminOverride: false,
-      existingShift: existing
+      isExtraRequest: true,
+      existingShift: null
     });
-  };
+  });
 
-  $('btn-add-today').addEventListener('click', () => openQuickDate(TU.todayISO()));
-  $('btn-add-yesterday').addEventListener('click', () => openQuickDate(TU.yesterdayISO()));
+  $('shift-extra-date').addEventListener('change', () => {
+    if (state.shiftTarget) {
+      state.shiftTarget.workDate = $('shift-extra-date').value;
+    }
+  });
+
+  // Aggiungi il secondo turno non pianificato come straordinario
+  $('btn-add-missing-slot').addEventListener('click', () => {
+    const slot = $('btn-add-missing-slot').dataset.missingSlot;
+    if (slot === 'lunch') {
+      $('lunch-block').classList.remove('hidden');
+      $('chk-lunch').classList.remove('hidden');
+      $('chk-lunch').checked = true;
+      $('lunch-times').classList.remove('hidden');
+      syncEndSelectOptions('lunch', '15:00');
+    } else if (slot === 'dinner') {
+      $('dinner-block').classList.remove('hidden');
+      $('chk-dinner').classList.remove('hidden');
+      $('chk-dinner').checked = true;
+      $('dinner-times').classList.remove('hidden');
+      syncEndSelectOptions('dinner', '23:30');
+    }
+    $('btn-add-missing-slot').classList.add('hidden');
+    $('shift-extra-banner').classList.remove('hidden');
+    updateShiftPreview();
+  });
 
   // Modale Turno: toggle Pranzo/Cena e anteprima live
   $('chk-lunch').addEventListener('change', () => {
@@ -948,7 +1513,15 @@ function bindEvents() {
     $('dinner-times').classList.toggle('hidden', !$('chk-dinner').checked);
     updateShiftPreview();
   });
-  ['lunch-start', 'lunch-end', 'dinner-start', 'dinner-end'].forEach((id) => {
+  $('lunch-start').addEventListener('change', () => {
+    syncEndSelectOptions('lunch');
+    updateShiftPreview();
+  });
+  $('dinner-start').addEventListener('change', () => {
+    syncEndSelectOptions('dinner');
+    updateShiftPreview();
+  });
+  ['lunch-end', 'dinner-end'].forEach((id) => {
     $(id).addEventListener('change', updateShiftPreview);
   });
 
@@ -974,7 +1547,7 @@ function bindEvents() {
 
     await withLoading($('btn-save-shift'), 'Salvataggio...', async () => {
       try {
-        await db.upsertShift({
+        const res = await db.upsertShift({
           userId: state.shiftTarget.userId,
           workDate: state.shiftTarget.workDate,
           lunchStart,
@@ -985,12 +1558,15 @@ function bindEvents() {
           isAdminOverride: state.shiftTarget.isAdminOverride
         });
         closeModal('shift-modal');
-        showToast('Turno salvato!');
-        if (state.user.role === 'admin') {
-          await renderAdminSummary();
-          await refreshEmployeeDetailList();
+        if (res?.status === 'pending_approval') {
+          showToast('Turno straordinario inviato! In attesa di conferma del Capo.');
         } else {
-          await renderEmployeeMonth();
+          showToast('Turno salvato!');
+        }
+        if (state.user.role === 'admin') {
+          await Promise.all([renderPendingAlerts(), renderAdminSummary(), refreshEmployeeDetailList()]);
+        } else {
+          await Promise.all([renderEmployeeWeek(), renderEmployeeMonth()]);
         }
       } catch (err) {
         errEl.textContent = err.message;
@@ -1023,6 +1599,11 @@ function bindEvents() {
   });
 
   // Admin: navigazione tab
+  $('nav-schedule').addEventListener('click', async () => {
+    switchAdminTab('schedule');
+    await renderAdminSchedule();
+  });
+
   $('nav-summary').addEventListener('click', async () => {
     switchAdminTab('summary');
     await renderAdminSummary();
@@ -1036,6 +1617,109 @@ function bindEvents() {
   $('nav-employees').addEventListener('click', async () => {
     switchAdminTab('employees');
     await renderAdminEmployees();
+  });
+
+  // Admin e Super: Approva / Rifiuta turni straordinari dall'alert in alto
+  $('pending-alerts-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-review-id]');
+    if (!btn) return;
+    const shiftId = btn.getAttribute('data-review-id');
+    const approve = btn.getAttribute('data-approve') === 'true';
+    await withLoading(btn, '...', async () => {
+      try {
+        await db.reviewExtraShift(shiftId, approve);
+        showToast(approve ? 'Turno straordinario approvato!' : 'Turno straordinario rifiutato.');
+        if (state.user.role === 'admin') {
+          await Promise.all([renderPendingAlerts(), renderAdminSummary()]);
+        } else {
+          await Promise.all([renderPendingAlerts(), renderEmployeeMonth()]);
+        }
+      } catch (err) {
+        showToast('Errore: ' + err.message);
+      }
+    });
+  });
+
+  // Admin: Pianificazione settimanale (settimana prec/succ, filtro, copia, toggle Pranzo/Cena)
+  $('adm-prev-week').addEventListener('click', () => {
+    state.admWeekMonday.setDate(state.admWeekMonday.getDate() - 7);
+    renderAdminSchedule();
+  });
+  $('adm-next-week').addEventListener('click', () => {
+    state.admWeekMonday.setDate(state.admWeekMonday.getDate() + 7);
+    renderAdminSchedule();
+  });
+  $('sched-dept-filter').addEventListener('change', renderAdminSchedule);
+
+  $('btn-copy-prev-week').addEventListener('click', async () => {
+    const prevMon = new Date(state.admWeekMonday.getTime());
+    prevMon.setDate(prevMon.getDate() - 7);
+    const fromDays = TU.getWeekDays(prevMon);
+    const toDays = TU.getWeekDays(state.admWeekMonday);
+    const count = await db.copyWeekSchedule(fromDays, toDays);
+    if (count === 0) {
+      showToast('La settimana precedente non ha turni pianificati.');
+    } else {
+      showToast(`Copiati ${count} turni dalla settimana scorsa!`);
+      await renderAdminSchedule();
+    }
+  });
+
+  $('adm-week-days').addEventListener('click', async (e) => {
+    const saveNoticeBtn = e.target.closest('button[data-save-notice]');
+    if (saveNoticeBtn) {
+      const workDate = saveNoticeBtn.getAttribute('data-save-notice');
+      const input = $('adm-week-days').querySelector(`input[data-notice-input="${workDate}"]`);
+      const text = input ? input.value.trim() : '';
+      await withLoading(saveNoticeBtn, '...', async () => {
+        try {
+          await db.setDayNotice(workDate, text);
+          showToast(text ? 'Avviso del giorno salvato!' : 'Avviso rimosso.');
+        } catch (err) {
+          showToast('Errore salvataggio avviso: ' + err.message);
+        }
+      });
+      return;
+    }
+
+    const btn = e.target.closest('button[data-sched-uid]');
+    if (!btn) return;
+    const userId = btn.getAttribute('data-sched-uid');
+    const workDate = btn.getAttribute('data-sched-date');
+    const slot = btn.getAttribute('data-sched-slot');
+    let lunch = btn.getAttribute('data-lunch') === 'true';
+    let dinner = btn.getAttribute('data-dinner') === 'true';
+    const lunchStart = btn.getAttribute('data-lunch-start') || '10:00';
+    const dinnerStart = btn.getAttribute('data-dinner-start') || '18:30';
+    if (slot === 'lunch') lunch = !lunch;
+    if (slot === 'dinner') dinner = !dinner;
+    try {
+      await db.setScheduledShift({ userId, workDate, lunch, lunchStart, dinner, dinnerStart });
+      await renderAdminSchedule();
+    } catch (err) {
+      showToast('Errore salvataggio turno: ' + err.message);
+    }
+  });
+
+  $('adm-week-days').addEventListener('change', async (e) => {
+    const sel = e.target.closest('select[data-sched-time]');
+    if (!sel) return;
+    const userId = sel.getAttribute('data-sched-uid');
+    const workDate = sel.getAttribute('data-sched-date');
+    const slot = sel.getAttribute('data-sched-time');
+    const lunch = sel.getAttribute('data-lunch') === 'true';
+    const dinner = sel.getAttribute('data-dinner') === 'true';
+    let lunchStart = sel.getAttribute('data-lunch-start') || '10:00';
+    let dinnerStart = sel.getAttribute('data-dinner-start') || '18:30';
+    if (slot === 'lunch') lunchStart = sel.value;
+    if (slot === 'dinner') dinnerStart = sel.value;
+    try {
+      await db.setScheduledShift({ userId, workDate, lunch, lunchStart, dinner, dinnerStart });
+      showToast('Orario di inizio aggiornato!');
+      await renderAdminSchedule();
+    } catch (err) {
+      showToast('Errore aggiornamento orario: ' + err.message);
+    }
   });
 
   // Admin: anno prec/succ e filtro reparto (Annuale)
@@ -1268,6 +1952,7 @@ function bindEvents() {
       $('edit-emp-name').value = emp.full_name;
       $('edit-emp-dept').value = emp.department;
       $('edit-emp-rate').value = emp.hourly_rate;
+      $('edit-emp-super').checked = emp.role === 'super';
       openModal('edit-emp-modal');
       return;
     }
@@ -1292,7 +1977,8 @@ function bindEvents() {
       await db.updateEmployee(state.editEmpId, {
         fullName: $('edit-emp-name').value,
         department: $('edit-emp-dept').value,
-        hourlyRate: $('edit-emp-rate').value
+        hourlyRate: $('edit-emp-rate').value,
+        isSuper: $('edit-emp-super').checked
       });
       closeModal('edit-emp-modal');
       showToast('Dipendente aggiornato!');
