@@ -497,13 +497,16 @@ function drawCurrentHeroCard() {
   }
 
   const hoursBtn = $('btn-hero-hours');
+  const extraBtn = $('btn-hero-extra');
   if (ctx.dateISO > todayISO) {
     hoursBtn.disabled = true;
     hoursBtn.textContent = '📅 Turno futuro';
+    extraBtn.classList.add('hidden');
   } else {
     hoursBtn.disabled = false;
+    extraBtn.classList.remove('hidden');
     if (!ctx.sched && !ctx.shift) {
-      hoursBtn.textContent = '⚡ Turno straordinario';
+      hoursBtn.textContent = '⏱️ Inserisci orari';
     } else if (ctx.shift) {
       hoursBtn.textContent = '✏️ Modifica orari';
     } else {
@@ -577,6 +580,21 @@ function openTodayHoursAction() {
     isAdminOverride: false,
     isExtraRequest: !ctx.sched,
     scheduledHint: ctx.sched,
+    existingShift: ctx.shift
+  });
+}
+
+function openTodayExtraAction() {
+  const ctx = state.todayContext;
+  if (!ctx || ctx.dateISO > TU.todayISO()) return;
+  openShiftModal({
+    userId: state.user.id,
+    empName: state.user.full_name,
+    workDate: ctx.dateISO,
+    rate: Number(ctx.shift?.hourly_rate_snapshot || state.user.hourly_rate || 0),
+    isAdminOverride: false,
+    isExtraRequest: true,
+    scheduledHint: null,
     existingShift: ctx.shift
   });
 }
@@ -1951,6 +1969,7 @@ function bindEvents() {
 
   // Dipendente: Hero Card (bottoni + swipe ⬆️⬇️ ultimi 7 turni, ➡️ orari, ⬅️ avvisi)
   $('btn-hero-hours').addEventListener('click', openTodayHoursAction);
+  $('btn-hero-extra').addEventListener('click', openTodayExtraAction);
   $('btn-hero-notices').addEventListener('click', openTodayNoticesModal);
   $('btn-hero-prev').addEventListener('click', () => stepHeroCard(1));
   $('btn-hero-next').addEventListener('click', () => stepHeroCard(-1));
