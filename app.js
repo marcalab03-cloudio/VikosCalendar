@@ -580,7 +580,7 @@ async function renderEmployeeMonth() {
     const bon = Number(payment.bonus_eur || 0);
     const net = Math.max(0, totalEarn + bon - adv);
     const extraParts = [];
-    if (bon > 0) extraParts.push(`Bonus +${TU.formatEur(bon)}`);
+    if (bon > 0) extraParts.push(`Mance +${TU.formatEur(bon)}`);
     if (adv > 0) extraParts.push(`Acconto -${TU.formatEur(adv)}`);
     if (payment.payment_notes) extraParts.push(escapeHtml(payment.payment_notes));
 
@@ -661,7 +661,7 @@ async function renderEmployeeAnnual() {
       : '<span class="badge badge-unpaid">⏳ Da pagare</span>';
 
     const metaParts = [`${md.days} ${md.days === 1 ? 'giorno' : 'giorni'} lavorati`];
-    if (bon > 0) metaParts.push(`Extra +${TU.formatEur(bon)}`);
+    if (bon > 0) metaParts.push(`Mance +${TU.formatEur(bon)}`);
     if (adv > 0) metaParts.push(`Acconto -${TU.formatEur(adv)}`);
 
     const row = document.createElement('div');
@@ -930,7 +930,7 @@ async function renderAdminSummary() {
     const notesBadge = hasNotes ? '<span class="badge badge-open">📝 Note</span>' : '';
 
     const extraMeta = [];
-    if (bon > 0) extraMeta.push(`Extra +${TU.formatEur(bon)}`);
+    if (bon > 0) extraMeta.push(`Mance +${TU.formatEur(bon)}`);
     if (adv > 0) extraMeta.push(`Acconto -${TU.formatEur(adv)}`);
 
     const row = document.createElement('div');
@@ -1129,9 +1129,21 @@ function updatePaymentNetPreview() {
   const bon = Math.max(0, Number($('pay-bonus').value || 0));
   const net = Math.max(0, state.detailBaseEuro + bon - adv);
   const paid = $('pay-is-paid').checked;
-  $('pay-net-summary').textContent = paid
-    ? `✅ Saldo finale segnato come PAGATO: ${TU.formatEur(net)}`
-    : `Saldo netto da pagare: ${TU.formatEur(net)} (Lordo ${TU.formatEur(state.detailBaseEuro)} + Extra ${TU.formatEur(bon)} - Acconto ${TU.formatEur(adv)})`;
+
+  const box = $('pay-net-summary');
+  box.classList.toggle('is-paid', paid);
+  box.textContent = paid
+    ? `✅ PAGATO — ${TU.formatEur(net)}`
+    : `Da pagare: ${TU.formatEur(net)}`;
+
+  const toggleBtn = $('btn-toggle-paid');
+  if (paid) {
+    toggleBtn.className = 'btn btn-danger btn-full btn-lg';
+    toggleBtn.textContent = '↩️ Segna come DA PAGARE';
+  } else {
+    toggleBtn.className = 'btn btn-approve btn-full btn-lg';
+    toggleBtn.textContent = '✅ SEGNA COME PAGATO';
+  }
 }
 
 async function renderAdminAnnual() {
@@ -1970,32 +1982,43 @@ function bindEvents() {
     });
   });
 
-  // Admin: salva stato pagamento mensile (Pagato / Acconto / Extra)
-  ['pay-is-paid', 'pay-advance', 'pay-bonus'].forEach((id) => {
+  // Admin: salva stato pagamento mensile (Pagato / Acconto / Mance)
+  ['pay-advance', 'pay-bonus'].forEach((id) => {
     $(id).addEventListener('input', updatePaymentNetPreview);
     $(id).addEventListener('change', updatePaymentNetPreview);
   });
 
-  $('payment-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
+  async function persistPaymentState(isPaidVal, btnEl) {
     if (!state.detailEmp) return;
-    await withLoading($('btn-save-payment'), 'Salvo...', async () => {
+    await withLoading(btnEl, 'Salvataggio...', async () => {
       try {
         await db.upsertMonthPayment({
           userId: state.detailEmp.id,
           year: state.admYear,
           monthIndex: state.admMonth,
-          isPaid: $('pay-is-paid').checked,
+          isPaid: isPaidVal,
           advanceEur: $('pay-advance').value,
           bonusEur: $('pay-bonus').value,
           paymentNotes: $('pay-notes').value
         });
-        showToast('Stato pagamento salvato!');
+        $('pay-is-paid').checked = isPaidVal;
+        updatePaymentNetPreview();
+        showToast(isPaidVal ? '✅ Segnato come PAGATO!' : 'Stato pagamento aggiornato.');
         await renderAdminSummary();
       } catch (err) {
         showToast('Errore: ' + err.message);
       }
     });
+  }
+
+  $('btn-toggle-paid').addEventListener('click', async () => {
+    const nextPaid = !$('pay-is-paid').checked;
+    await persistPaymentState(nextPaid, $('btn-toggle-paid'));
+  });
+
+  $('payment-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await persistPaymentState($('pay-is-paid').checked, $('btn-save-payment'));
   });
 
   // Admin: Copia riepilogo per WhatsApp
@@ -2020,7 +2043,7 @@ function bindEvents() {
     lines.push('');
     lines.push(`⏱️ Totale ore: *${state.detailTotalHours.toFixed(2)} h*`);
     lines.push(`💶 Importo ore: ${TU.formatEur(state.detailBaseEuro)}`);
-    if (bon > 0) lines.push(`➕ Bonus/Extra: ${TU.formatEur(bon)}`);
+    if (bon > 0) lines.push(`➕ Mance: ${TU.formatEur(bon)}`);
     if (adv > 0) lines.push(`➖ Acconto: ${TU.formatEur(adv)}`);
     lines.push(`✅ *Totale netto: ${TU.formatEur(net)}*${$('pay-is-paid').checked ? ' (PAGATO)' : ''}`);
 
@@ -2070,7 +2093,7 @@ function bindEvents() {
     }
     const payByUser = new Map(state.admMonthPayments.map((p) => [p.user_id, p]));
     const rows = [
-      ['Dipendente', 'Reparto', 'Giorni', 'Ore Totali', 'Lordo (€)', 'Bonus/Extra (€)', 'Acconto (€)', 'Netto Dovuto (€)', 'Stato Pagamento', 'Note Pagamento']
+      ['Dipendente', 'Reparto', 'Giorni', 'Ore Totali', 'Lordo (€)', 'Mance (€)', 'Acconto (€)', 'Netto Dovuto (€)', 'Stato Pagamento', 'Note Pagamento']
     ];
     for (const emp of state.admEmployees) {
       const empShifts = shiftsByUser.get(emp.id) || [];
