@@ -471,12 +471,18 @@ function drawCurrentHeroCard() {
   }
 
   const hoursBtn = $('btn-hero-hours');
-  if (!ctx.sched && !ctx.shift) {
-    hoursBtn.textContent = '⚡ Turno straordinario';
-  } else if (ctx.shift) {
-    hoursBtn.textContent = '✏️ Modifica orari';
+  if (ctx.dateISO > todayISO) {
+    hoursBtn.disabled = true;
+    hoursBtn.textContent = '📅 Turno futuro';
   } else {
-    hoursBtn.textContent = '⏱️ Inserisci orari';
+    hoursBtn.disabled = false;
+    if (!ctx.sched && !ctx.shift) {
+      hoursBtn.textContent = '⚡ Turno straordinario';
+    } else if (ctx.shift) {
+      hoursBtn.textContent = '✏️ Modifica orari';
+    } else {
+      hoursBtn.textContent = '⏱️ Inserisci orari';
+    }
   }
 
   const noticeBtn = $('btn-hero-notices');
@@ -497,6 +503,39 @@ function stepHeroCard(delta) {
   if (next < 0 || next >= state.heroCards.length) return;
   state.heroIndex = next;
   drawCurrentHeroCard();
+}
+
+async function focusHeroOnDate(iso) {
+  const existingIdx = state.heroCards.findIndex((c) => c.dateISO === iso);
+  if (existingIdx >= 0) {
+    state.heroIndex = existingIdx;
+    drawCurrentHeroCard();
+  } else {
+    const [y, m] = iso.split('-').map(Number);
+    const [schedList, shiftList, noticeList, coworkers] = await Promise.all([
+      db.getUserScheduledRange(state.user.id, iso, iso),
+      db.getUserShiftsRange(state.user.id, iso, iso),
+      db.getNoticesRange(iso, iso),
+      db.getCoworkersRange(iso, iso)
+    ]);
+    const sc = schedList[0] || null;
+    const sh = shiftList[0] || null;
+    const dayNotice = sc && noticeList[0]?.message ? { work_date: iso, message: noticeList[0].message } : null;
+    const dayCows = sc ? coworkers.filter((c) => c.user_id !== state.user.id) : [];
+    const weekNotices = state.heroCards[0]?.weekNotices || [];
+
+    state.heroCards.unshift({
+      dateISO: iso,
+      sched: sc,
+      shift: sh,
+      dayNotice,
+      coworkers: dayCows,
+      weekNotices
+    });
+    state.heroIndex = 0;
+    drawCurrentHeroCard();
+  }
+  $('emp-today-hero').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function openTodayHoursAction() {
@@ -605,25 +644,12 @@ async function renderEmployeeWeek() {
       ${cowHtml}
     `;
 
-    // Se è oggi o ieri, cliccando apre subito l'inserimento (regolare se in turno, straordinario se era di riposo!)
-    if (TU.isEditableByEmployee(iso)) {
-      cell.style.cursor = 'pointer';
-      cell.title = sc ? 'Tocca per inserire le ore lavorate' : 'Tocca per richiedere un turno straordinario';
-      cell.addEventListener('click', async () => {
-        const shifts = await db.getUserShifts(state.user.id, y, m - 1);
-        const existing = shifts.find((s) => s.work_date === iso) || null;
-        openShiftModal({
-          userId: state.user.id,
-          empName: state.user.full_name,
-          workDate: iso,
-          rate: Number(existing?.hourly_rate_snapshot || state.user.hourly_rate || 0),
-          isAdminOverride: false,
-          isExtraRequest: !sc,
-          scheduledHint: sc || null,
-          existingShift: existing
-        });
-      });
-    }
+    // Cliccando qualsiasi giorno della griglia settimanale, apre quel giorno nella Hero Card in alto
+    cell.style.cursor = 'pointer';
+    cell.title = 'Tocca per vedere questo giorno nella scheda in alto';
+    cell.addEventListener('click', () => {
+      focusHeroOnDate(iso);
+    });
 
     grid.appendChild(cell);
   }
