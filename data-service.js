@@ -449,7 +449,7 @@ class DemoDataService {
     let status = 'approved';
     if (!isAdminOverride) {
       const sc = (db.scheduled_shifts || []).find(
-        (x) => x.user_id === userId && x.work_date === workDate && (x.lunch || x.dinner)
+        (x) => x.user_id === userId && x.work_date === workDate && x.is_published !== false && (x.lunch || x.dinner)
       );
       const lunchCovered = !lunchStart || Boolean(sc?.lunch);
       const dinnerCovered = !dinnerStart || Boolean(sc?.dinner);

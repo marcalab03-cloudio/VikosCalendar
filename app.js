@@ -287,12 +287,15 @@ async function enterApp(user) {
       switchEmployeeTab('mine');
       await Promise.all([renderTodayHero(), renderEmployeeWeek(), renderEmployeeMonth(), checkNewScheduledShifts()]);
       if (isSuper) {
-        // Monta subito l'alert straordinari visibile anche al Super
-        const superMount = $('super-schedule-mount');
-        if (pendingAlertsEl.parentElement !== superMount) {
-          superMount.insertAdjacentElement('afterbegin', pendingAlertsEl);
+        // Monta l'alert straordinari subito in cima a employee-view (visibile appena apre l'app!)
+        const empView = $('employee-view');
+        if (pendingAlertsEl.parentElement !== empView) {
+          empView.insertAdjacentElement('afterbegin', pendingAlertsEl);
         }
         await renderPendingAlerts();
+      } else {
+        // Un dipendente normale non deve mai vedere l'alert
+        pendingAlertsEl.classList.add('hidden');
       }
     }
   } catch (err) {
@@ -1998,11 +2001,7 @@ function bindEvents() {
   $('nav-emp-schedule').addEventListener('click', async () => {
     switchEmployeeTab('schedule');
     const mount = $('super-schedule-mount');
-    const pendingAlertsEl = $('admin-pending-alerts');
     const schedTabEl = $('admin-schedule-tab');
-    if (pendingAlertsEl.parentElement !== mount) {
-      mount.insertAdjacentElement('afterbegin', pendingAlertsEl);
-    }
     if (schedTabEl.parentElement !== mount) {
       mount.appendChild(schedTabEl);
     }
