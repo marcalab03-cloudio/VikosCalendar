@@ -643,9 +643,19 @@ class DemoDataService {
 
   async getAllScheduledRange(startISO, endISO) {
     const db = this._load();
-    return (db.scheduled_shifts || []).filter(
-      (sc) => sc.work_date >= startISO && sc.work_date <= endISO && (sc.lunch || sc.dinner)
-    );
+    return (db.scheduled_shifts || [])
+      .filter((sc) => sc.work_date >= startISO && sc.work_date <= endISO)
+      .map((sc) => {
+        const isDraft = Boolean(sc.has_draft || sc.is_published === false);
+        return {
+          ...sc,
+          is_draft: isDraft,
+          eff_lunch: sc.has_draft ? Boolean(sc.draft_lunch) : Boolean(sc.lunch),
+          eff_lunch_start: sc.has_draft ? sc.draft_lunch_start : sc.lunch_start,
+          eff_dinner: sc.has_draft ? Boolean(sc.draft_dinner) : Boolean(sc.dinner),
+          eff_dinner_start: sc.has_draft ? sc.draft_dinner_start : sc.dinner_start
+        };
+      });
   }
 
   async setScheduledShift({ userId, workDate, lunch, lunchStart, dinner, dinnerStart }) {
@@ -657,24 +667,39 @@ class DemoDataService {
     }
     db.scheduled_shifts = db.scheduled_shifts || [];
     const idx = db.scheduled_shifts.findIndex((sc) => sc.user_id === userId && sc.work_date === workDate);
-    if (!lunch && !dinner) {
-      if (idx >= 0) db.scheduled_shifts.splice(idx, 1);
-    } else if (idx >= 0) {
-      db.scheduled_shifts[idx].lunch = Boolean(lunch);
-      db.scheduled_shifts[idx].lunch_start = lunch ? (lunchStart || db.scheduled_shifts[idx].lunch_start || '10:00') : null;
-      db.scheduled_shifts[idx].dinner = Boolean(dinner);
-      db.scheduled_shifts[idx].dinner_start = dinner ? (dinnerStart || db.scheduled_shifts[idx].dinner_start || '18:30') : null;
-      db.scheduled_shifts[idx].is_published = false;
-    } else {
+    const dLunch = Boolean(lunch);
+    const dDinner = Boolean(dinner);
+    const dLunchStart = dLunch ? (lunchStart || '10:00') : null;
+    const dDinnerStart = dDinner ? (dinnerStart || '18:30') : null;
+
+    if (idx >= 0) {
+      const row = db.scheduled_shifts[idx];
+      if (!row.is_published && !dLunch && !dDinner) {
+        // Era solo una bozza mai pubblicata: possiamo rimuoverla subito
+        db.scheduled_shifts.splice(idx, 1);
+      } else {
+        // Mantiene intatti i campi live pubblicati e salva la modifica solo in BOZZA!
+        row.has_draft = true;
+        row.draft_lunch = dLunch;
+        row.draft_lunch_start = dLunchStart;
+        row.draft_dinner = dDinner;
+        row.draft_dinner_start = dDinnerStart;
+      }
+    } else if (dLunch || dDinner) {
       db.scheduled_shifts.push({
         id: `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         user_id: userId,
         work_date: workDate,
-        lunch: Boolean(lunch),
-        lunch_start: lunch ? (lunchStart || '10:00') : null,
-        dinner: Boolean(dinner),
-        dinner_start: dinner ? (dinnerStart || '18:30') : null,
-        is_published: false
+        lunch: false,
+        lunch_start: null,
+        dinner: false,
+        dinner_start: null,
+        is_published: false,
+        has_draft: true,
+        draft_lunch: dLunch,
+        draft_lunch_start: dLunchStart,
+        draft_dinner: dDinner,
+        draft_dinner_start: dDinnerStart
       });
     }
     this._save(db);
@@ -682,39 +707,64 @@ class DemoDataService {
 
   async publishWeekSchedule(startISO, endISO) {
     const db = this._load();
+    const nextList = [];
     for (const sc of (db.scheduled_shifts || [])) {
       if (sc.work_date >= startISO && sc.work_date <= endISO) {
-        sc.is_published = true;
+        if (sc.has_draft || !sc.is_published) {
+          sc.lunch = Boolean(sc.has_draft ? sc.draft_lunch : sc.lunch);
+          sc.lunch_start = sc.lunch ? (sc.has_draft ? sc.draft_lunch_start : sc.lunch_start) : null;
+          sc.dinner = Boolean(sc.has_draft ? sc.draft_dinner : sc.dinner);
+          sc.dinner_start = sc.dinner ? (sc.has_draft ? sc.draft_dinner_start : sc.dinner_start) : null;
+          sc.is_published = true;
+          sc.has_draft = false;
+        }
+        if (sc.lunch || sc.dinner) {
+          nextList.push(sc);
+        }
+      } else {
+        nextList.push(sc);
       }
     }
+    db.scheduled_shifts = nextList;
     this._save(db);
   }
 
   async copyWeekSchedule(fromDays, toDays, deptFilter = 'all') {
     const db = this._load();
     db.scheduled_shifts = db.scheduled_shifts || [];
+    const currentUid = localStorage.getItem(this.SESSION_KEY);
+    const currentUser = db.profiles.find((p) => p.id === currentUid);
+    const isSuper = currentUser?.role === 'super';
+    const todayISO = window.TimeUtils.todayISO();
+
     const fromSet = new Map();
     fromDays.forEach((d, idx) => fromSet.set(d, idx));
 
     const empDeptMap = new Map(db.profiles.map((p) => [p.id, p.department]));
-    const sourceItems = db.scheduled_shifts.filter((sc) => {
-      if (!fromSet.has(sc.work_date) || (!sc.lunch && !sc.dinner)) return false;
-      if (deptFilter === 'all') return true;
-      return empDeptMap.get(sc.user_id) === deptFilter;
+    const sourceItems = (await this.getAllScheduledRange(fromDays[0], fromDays[6])).filter((sc) => {
+      if (!fromSet.has(sc.work_date) || (!sc.eff_lunch && !sc.eff_dinner)) return false;
+      if (deptFilter === 'cucina') return empDeptMap.get(sc.user_id) === 'cucina';
+      if (deptFilter === 'sala') return empDeptMap.get(sc.user_id) !== 'cucina';
+      return true;
     });
+
+    let copied = 0;
     for (const item of sourceItems) {
       const dayIdx = fromSet.get(item.work_date);
       const targetDate = toDays[dayIdx];
+      // Un Super non può modificare i propri turni passati: salta senza andare in errore
+      if (isSuper && item.user_id === currentUid && targetDate < todayISO) continue;
       await this.setScheduledShift({
         userId: item.user_id,
         workDate: targetDate,
-        lunch: item.lunch,
-        lunchStart: item.lunch_start,
-        dinner: item.dinner,
-        dinnerStart: item.dinner_start
+        lunch: item.eff_lunch,
+        lunchStart: item.eff_lunch_start,
+        dinner: item.eff_dinner,
+        dinnerStart: item.eff_dinner_start
       });
+      copied++;
     }
-    return sourceItems.length;
+    return copied;
   }
 
   async getCoworkersRange(startISO, endISO) {
@@ -1141,32 +1191,71 @@ class SupabaseDataService {
       .gte('work_date', startISO)
       .lte('work_date', endISO);
     if (error) throw new Error(error.message);
-    return (data || []).filter((sc) => sc.lunch || sc.dinner);
+    return (data || []).map((sc) => {
+      const isDraft = Boolean(sc.has_draft || sc.is_published === false);
+      return {
+        ...sc,
+        is_draft: isDraft,
+        eff_lunch: sc.has_draft ? Boolean(sc.draft_lunch) : Boolean(sc.lunch),
+        eff_lunch_start: sc.has_draft ? sc.draft_lunch_start : sc.lunch_start,
+        eff_dinner: sc.has_draft ? Boolean(sc.draft_dinner) : Boolean(sc.dinner),
+        eff_dinner_start: sc.has_draft ? sc.draft_dinner_start : sc.dinner_start
+      };
+    });
   }
 
   async setScheduledShift({ userId, workDate, lunch, lunchStart, dinner, dinnerStart }) {
-    if (!lunch && !dinner) {
+    const dLunch = Boolean(lunch);
+    const dDinner = Boolean(dinner);
+    const dLunchStart = dLunch ? (lunchStart || '10:00') : null;
+    const dDinnerStart = dDinner ? (dinnerStart || '18:30') : null;
+
+    const { data: existing } = await this.client
+      .from('scheduled_shifts')
+      .select('id, is_published')
+      .eq('user_id', userId)
+      .eq('work_date', workDate)
+      .maybeSingle();
+
+    if (existing) {
+      if (!existing.is_published && !dLunch && !dDinner) {
+        const { error } = await this.client.from('scheduled_shifts').delete().eq('id', existing.id);
+        if (error) throw new Error(error.message);
+        return;
+      }
+      // Aggiorna SOLO i campi draft_* senza toccare i turni live pubblicati!
       const { error } = await this.client
         .from('scheduled_shifts')
-        .delete()
-        .eq('user_id', userId)
-        .eq('work_date', workDate);
+        .update({
+          has_draft: true,
+          draft_lunch: dLunch,
+          draft_lunch_start: dLunchStart,
+          draft_dinner: dDinner,
+          draft_dinner_start: dDinnerStart,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', existing.id);
       if (error) throw new Error(error.message);
-      return;
+    } else if (dLunch || dDinner) {
+      const { error } = await this.client
+        .from('scheduled_shifts')
+        .insert({
+          user_id: userId,
+          work_date: workDate,
+          lunch: false,
+          lunch_start: null,
+          dinner: false,
+          dinner_start: null,
+          is_published: false,
+          has_draft: true,
+          draft_lunch: dLunch,
+          draft_lunch_start: dLunchStart,
+          draft_dinner: dDinner,
+          draft_dinner_start: dDinnerStart,
+          updated_at: new Date().toISOString()
+        });
+      if (error) throw new Error(error.message);
     }
-    const { error } = await this.client
-      .from('scheduled_shifts')
-      .upsert({
-        user_id: userId,
-        work_date: workDate,
-        lunch: Boolean(lunch),
-        lunch_start: lunch ? (lunchStart || '10:00') : null,
-        dinner: Boolean(dinner),
-        dinner_start: dinner ? (dinnerStart || '18:30') : null,
-        is_published: false,
-        updated_at: new Date().toISOString()
-      }, { onConflict: 'user_id,work_date' });
-    if (error) throw new Error(error.message);
   }
 
   async publishWeekSchedule(startISO, endISO) {
@@ -1178,33 +1267,40 @@ class SupabaseDataService {
   }
 
   async copyWeekSchedule(fromDays, toDays, deptFilter = 'all') {
-    const [sourceItems, emps] = await Promise.all([
+    const [sourceItems, emps, currentUser] = await Promise.all([
       this.getAllScheduledRange(fromDays[0], fromDays[6]),
-      deptFilter === 'all' ? Promise.resolve([]) : this.getSchedulableEmployees()
+      deptFilter === 'all' ? Promise.resolve([]) : this.getSchedulableEmployees(),
+      this.getCurrentUser()
     ]);
+    const isSuper = currentUser?.role === 'super';
+    const todayISO = window.TimeUtils.todayISO();
     const empDeptMap = new Map(emps.map((e) => [e.id, e.department]));
+
     const filtered = sourceItems.filter((item) => {
-      if (deptFilter === 'all') return true;
-      return empDeptMap.get(item.user_id) === deptFilter;
+      if (!item.eff_lunch && !item.eff_dinner) return false;
+      if (deptFilter === 'cucina') return empDeptMap.get(item.user_id) === 'cucina';
+      if (deptFilter === 'sala') return empDeptMap.get(item.user_id) !== 'cucina';
+      return true;
     });
     if (filtered.length === 0) return 0;
+
     const fromMap = new Map();
     fromDays.forEach((d, idx) => fromMap.set(d, idx));
-    const rows = filtered.map((item) => ({
-      user_id: item.user_id,
-      work_date: toDays[fromMap.get(item.work_date)],
-      lunch: Boolean(item.lunch),
-      lunch_start: item.lunch ? (item.lunch_start || '10:00') : null,
-      dinner: Boolean(item.dinner),
-      dinner_start: item.dinner ? (item.dinner_start || '18:30') : null,
-      is_published: false,
-      updated_at: new Date().toISOString()
-    }));
-    const { error } = await this.client
-      .from('scheduled_shifts')
-      .upsert(rows, { onConflict: 'user_id,work_date' });
-    if (error) throw new Error(error.message);
-    return rows.length;
+    let copied = 0;
+    for (const item of filtered) {
+      const targetDate = toDays[fromMap.get(item.work_date)];
+      if (isSuper && item.user_id === currentUser.id && targetDate < todayISO) continue;
+      await this.setScheduledShift({
+        userId: item.user_id,
+        workDate: targetDate,
+        lunch: item.eff_lunch,
+        lunchStart: item.eff_lunch_start,
+        dinner: item.eff_dinner,
+        dinnerStart: item.eff_dinner_start
+      });
+      copied++;
+    }
+    return copied;
   }
 
   async getCoworkersRange(startISO, endISO) {

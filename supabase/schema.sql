@@ -47,16 +47,23 @@ create table if not exists public.shifts (
   unique(user_id, work_date)
 );
 
--- 4. TABELLA PIANIFICAZIONE TURNI SETTIMANALI (il "foglio turni" del Capo)
+-- 4. TABELLA PIANIFICAZIONE TURNI SETTIMANALI (con vero stato Bozza -> Pubblica)
 create table if not exists public.scheduled_shifts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles(id) on delete cascade,
   work_date date not null,
+  -- Valori PUBBLICATI (visibili ai dipendenti)
   lunch boolean not null default false,
   lunch_start time,
   dinner boolean not null default false,
   dinner_start time,
   is_published boolean not null default false,
+  -- Valori in BOZZA (visibili solo a Capo e Super finché non si clicca "Pubblica")
+  has_draft boolean not null default false,
+  draft_lunch boolean not null default false,
+  draft_lunch_start time,
+  draft_dinner boolean not null default false,
+  draft_dinner_start time,
   note text default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
@@ -188,7 +195,7 @@ begin
 end;
 $$;
 
--- Pubblica tutti i turni in bozza di una settimana (li rende visibili ai dipendenti)
+-- Pubblica tutte le bozze di una settimana (applica draft_* ai campi live e rimuove i turni svuotati)
 create or replace function public.publish_week_schedule(p_start date, p_end date)
 returns void
 language plpgsql
@@ -198,11 +205,26 @@ begin
   if not public.is_scheduler() then
     raise exception 'Non autorizzato';
   end if;
+
   update public.scheduled_shifts
-  set is_published = true,
+  set lunch = draft_lunch,
+      lunch_start = case when draft_lunch then draft_lunch_start else null end,
+      dinner = draft_dinner,
+      dinner_start = case when draft_dinner then draft_dinner_start else null end,
+      is_published = true,
+      has_draft = false,
       updated_at = now()
   where work_date >= p_start
-    and work_date <= p_end;
+    and work_date <= p_end
+    and (has_draft = true or is_published = false);
+
+  delete from public.scheduled_shifts
+  where work_date >= p_start
+    and work_date <= p_end
+    and is_published = true
+    and has_draft = false
+    and lunch = false
+    and dinner = false;
 end;
 $$;
 

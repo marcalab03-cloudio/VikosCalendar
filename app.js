@@ -112,6 +112,12 @@ function formatWeekRangeLabel(mondayDate) {
   return `${fmt(days[0])} – ${fmt(days[6])}`;
 }
 
+function formatShortPersonName(fullName) {
+  const parts = String(fullName || '').trim().split(/\s+/);
+  if (parts.length <= 1) return parts[0] || '';
+  return `${parts[0]} ${parts[1].charAt(0).toUpperCase()}.`;
+}
+
 function isShiftApproved(s) {
   return !s.status || s.status === 'approved';
 }
@@ -945,17 +951,18 @@ async function renderAdminSchedule() {
   const salaEmps = employees.filter((e) => e.is_active && e.department !== 'cucina');
 
   // Aggiorna stato Bozza vs Pubblicato per questa settimana
-  const hasDraft = scheduled.some((sc) => sc.is_published === false);
+  const hasDraft = scheduled.some((sc) => sc.is_draft);
+  const hasAnyActive = scheduled.some((sc) => sc.eff_lunch || sc.eff_dinner);
   const pubBar = $('sched-publish-bar');
   const pubStatus = $('sched-publish-status');
   const pubBtn = $('btn-publish-week');
-  if (scheduled.length === 0) {
+  if (!hasAnyActive && !hasDraft) {
     pubBar.className = 'sched-publish-bar';
     pubStatus.innerHTML = '<strong>Nessun turno inserito in questa settimana</strong>';
     pubBtn.classList.add('hidden');
   } else if (hasDraft) {
     pubBar.className = 'sched-publish-bar has-draft';
-    pubStatus.innerHTML = '<strong>🟡 Bozza non ancora visibile ai dipendenti</strong><div class="small-text">Quando hai finito le prove, premi Pubblica per inviarli a tutti.</div>';
+    pubStatus.innerHTML = '<strong>🟡 Modifiche in bozza non ancora visibili ai dipendenti</strong><div class="small-text">I turni già pubblicati restano invariati finché non premi Pubblica.</div>';
     pubBtn.classList.remove('hidden');
   } else {
     pubBar.className = 'sched-publish-bar is-published';
@@ -963,33 +970,43 @@ async function renderAdminSchedule() {
     pubBtn.classList.add('hidden');
   }
 
-  renderDeptScheduleTable('sched-table-cucina', 'cucina', cucinaEmps, days, schedMap, noticeMap);
-  renderDeptScheduleTable('sched-table-sala', 'sala', salaEmps, days, schedMap, noticeMap);
+  renderDeptScheduleTable('sched-table-cucina', 'sched-stats-cucina', 'cucina', cucinaEmps, days, schedMap, noticeMap);
+  renderDeptScheduleTable('sched-table-sala', 'sched-stats-sala', 'sala', salaEmps, days, schedMap, noticeMap);
 }
 
-function renderDeptScheduleTable(containerId, deptKey, emps, days, schedMap, noticeMap) {
+function renderDeptScheduleTable(containerId, statsId, deptKey, emps, days, schedMap, noticeMap) {
   const wrap = $(containerId);
+  const statsEl = $(statsId);
   if (emps.length === 0) {
     wrap.innerHTML = '<p class="muted" style="text-align:center;padding:12px;">Nessun dipendente attivo in questo reparto.</p>';
+    statsEl.innerHTML = '';
     return;
   }
 
   const todayISO = TU.todayISO();
+  const empShiftCount = new Map(emps.map((e) => [e.id, { emp: e, shifts: 0, daysWorked: 0 }]));
+
   const rowsHtml = days.map((iso) => {
     const lunchPills = [];
     const dinnerPills = [];
 
     for (const emp of emps) {
       const sc = schedMap.get(`${emp.id}_${iso}`);
-      if (!sc) continue;
-      const shortName = escapeHtml(emp.full_name.split(' ')[0]);
-      if (sc.lunch) {
-        const lt = TU.formatTimeShort(sc.lunch_start || '10:00');
-        lunchPills.push(`<span class="sched-pill sched-pill-lunch">${shortName} ${lt}</span>`);
+      if (!sc || (!sc.eff_lunch && !sc.eff_dinner)) continue;
+      const shortName = escapeHtml(formatShortPersonName(emp.full_name));
+      const draftCls = sc.is_draft ? ' sched-pill-draft' : '';
+      const stat = empShiftCount.get(emp.id);
+      stat.daysWorked += 1;
+
+      if (sc.eff_lunch) {
+        stat.shifts += 1;
+        const lt = TU.formatTimeShort(sc.eff_lunch_start || '10:00');
+        lunchPills.push(`<span class="sched-pill sched-pill-lunch${draftCls}">${shortName} ${lt}</span>`);
       }
-      if (sc.dinner) {
-        const dtStr = TU.formatTimeShort(sc.dinner_start || '18:30');
-        dinnerPills.push(`<span class="sched-pill sched-pill-dinner">${shortName} ${dtStr}</span>`);
+      if (sc.eff_dinner) {
+        stat.shifts += 1;
+        const dtStr = TU.formatTimeShort(sc.eff_dinner_start || '18:30');
+        dinnerPills.push(`<span class="sched-pill sched-pill-dinner${draftCls}">${shortName} ${dtStr}</span>`);
       }
     }
 
@@ -1018,6 +1035,19 @@ function renderDeptScheduleTable(containerId, deptKey, emps, days, schedMap, not
       <tbody>${rowsHtml}</tbody>
     </table>
   `;
+
+  // Riepilogo turni e riposi settimanali per dipendente
+  statsEl.innerHTML = Array.from(empShiftCount.values()).map(({ emp, shifts, daysWorked }) => {
+    const daysOff = 7 - daysWorked;
+    const name = escapeHtml(formatShortPersonName(emp.full_name));
+    if (shifts === 0) {
+      return `<span class="sched-stat-chip warn-zero-shifts"><strong>${name}</strong>: 0 turni</span>`;
+    }
+    if (daysOff === 0) {
+      return `<span class="sched-stat-chip warn-zero-off"><strong>${name}</strong>: ${shifts} turni • ⚠️ 0 riposi</span>`;
+    }
+    return `<span class="sched-stat-chip"><strong>${name}</strong>: ${shifts} ${shifts === 1 ? 'turno' : 'turni'} (${daysOff} ${daysOff === 1 ? 'riposo' : 'riposi'})</span>`;
+  }).join('');
 }
 
 async function openSchedDayModal(dateISO, deptKey) {
@@ -1041,8 +1071,8 @@ async function openSchedDayModal(dateISO, deptKey) {
   let dCount = 0;
   for (const emp of deptEmps) {
     const sc = schedMap.get(emp.id);
-    if (sc?.lunch) lCount++;
-    if (sc?.dinner) dCount++;
+    if (sc?.eff_lunch) lCount++;
+    if (sc?.eff_dinner) dCount++;
   }
   $('sched-modal-sub').textContent = `☀️ Pranzo: ${lCount} assegnati • 🌙 Cena: ${dCount} assegnati (tocca i nomi per aggiungere/togliere)`;
 
@@ -1054,10 +1084,10 @@ async function openSchedDayModal(dateISO, deptKey) {
   const listEl = $('sched-modal-list');
   listEl.innerHTML = deptEmps.map((emp) => {
     const sc = schedMap.get(emp.id);
-    const lOn = Boolean(sc?.lunch);
-    const dOn = Boolean(sc?.dinner);
-    const lStart = TU.formatTimeShort(sc?.lunch_start || '10:00');
-    const dStart = TU.formatTimeShort(sc?.dinner_start || '18:30');
+    const lOn = Boolean(sc?.eff_lunch);
+    const dOn = Boolean(sc?.eff_dinner);
+    const lStart = TU.formatTimeShort(sc?.eff_lunch_start || '10:00');
+    const dStart = TU.formatTimeShort(sc?.eff_dinner_start || '18:30');
 
     const lunchTimeSelect = lOn
       ? `<select class="sched-time-select" title="Orario inizio Pranzo"
@@ -2225,6 +2255,7 @@ function bindEvents() {
   });
 
   async function copyDeptFromPrevWeek(deptKey, label) {
+    if (!confirm(`Vuoi copiare i turni di ${label} dalla settimana scorsa? Verranno salvati in bozza.`)) return;
     const prevMon = new Date(state.admWeekMonday.getTime());
     prevMon.setDate(prevMon.getDate() - 7);
     const fromDays = TU.getWeekDays(prevMon);
@@ -2233,7 +2264,7 @@ function bindEvents() {
     if (count === 0) {
       showToast(`La settimana scorsa non ha turni per ${label}.`);
     } else {
-      showToast(`Copiati ${count} turni (${label}) dalla settimana scorsa!`);
+      showToast(`Copiati ${count} turni (${label}) in bozza!`);
       await renderAdminSchedule();
     }
   }

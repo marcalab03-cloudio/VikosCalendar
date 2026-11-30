@@ -1029,6 +1029,41 @@ body {
   font-size: 0.82rem;
 }
 
+.sched-pill-draft {
+  border-style: dashed !important;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.5);
+}
+
+.sched-stats-bar {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sched-stat-chip {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 0.8rem;
+  color: var(--text);
+}
+
+.sched-stat-chip.warn-zero-off {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.sched-stat-chip.warn-zero-shifts {
+  background: #f8fafc;
+  color: var(--muted);
+  border-style: dashed;
+}
+
 @media (max-width: 600px) {
   .sched-table th, .sched-table td {
     padding: 8px 6px;
