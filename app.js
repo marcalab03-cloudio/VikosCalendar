@@ -965,6 +965,15 @@ async function openSchedDayModal(dateISO, deptKey) {
   const notice = notices.find((n) => n.work_date === dateISO);
   $('sched-modal-notice').value = notice?.message || '';
 
+  let lCount = 0;
+  let dCount = 0;
+  for (const emp of deptEmps) {
+    const sc = schedMap.get(emp.id);
+    if (sc?.lunch) lCount++;
+    if (sc?.dinner) dCount++;
+  }
+  $('sched-modal-sub').textContent = `☀️ Pranzo: ${lCount} assegnati • 🌙 Cena: ${dCount} assegnati (tocca i nomi per aggiungere/togliere)`;
+
   const lunchStartOpts = buildTimeOptions(10, 15);
   const dinnerStartOpts = buildTimeOptions(17, 22);
   const makeTimeOptsHtml = (opts, selected) =>
