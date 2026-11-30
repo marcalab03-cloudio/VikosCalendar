@@ -595,12 +595,14 @@ async function renderEmployeeWeek() {
   const days = TU.getWeekDays(state.empWeekMonday);
   $('emp-week-label').textContent = formatWeekRangeLabel(state.empWeekMonday);
 
-  const [scheduled, notices, coworkers] = await Promise.all([
+  const [scheduled, notices, coworkers, weekShifts] = await Promise.all([
     db.getUserScheduledRange(state.user.id, days[0], days[6]),
     db.getNoticesRange(days[0], days[6]),
-    db.getCoworkersRange(days[0], days[6])
+    db.getCoworkersRange(days[0], days[6]),
+    db.getUserShiftsRange(state.user.id, days[0], days[6])
   ]);
   const schedMap = new Map(scheduled.map((sc) => [sc.work_date, sc]));
+  const shiftMap = new Map(weekShifts.map((s) => [s.work_date, s]));
   const noticeMap = new Map(notices.map((n) => [n.work_date, n.message]));
   const cowByDate = new Map();
   for (const cw of coworkers) {
@@ -616,6 +618,7 @@ async function renderEmployeeWeek() {
 
   for (const iso of days) {
     const sc = schedMap.get(iso);
+    const sh = shiftMap.get(iso);
     const noticeMsg = sc ? noticeMap.get(iso) : null; // visibile SOLO se lavora quel giorno!
     if (noticeMsg) visibleNotices.push({ iso, msg: noticeMsg });
 
@@ -624,7 +627,7 @@ async function renderEmployeeWeek() {
     const dayShort = dt.toLocaleDateString('it-IT', { weekday: 'short' });
 
     const cell = document.createElement('div');
-    cell.className = `emp-week-cell ${sc ? 'working' : ''} ${iso === todayISO ? 'today' : ''}`;
+    cell.className = `emp-week-cell ${(sc || sh) ? 'working' : ''} ${iso === todayISO ? 'today' : ''}`;
 
     let slotsHtml = '<div class="slot-off">Riposo</div>';
     if (sc) {
@@ -637,10 +640,23 @@ async function renderEmployeeWeek() {
         const dtStr = sc.dinner_start ? ` ${TU.formatTimeShort(sc.dinner_start)}` : '';
         pills.push(`<span class="slot-pill slot-dinner">🌙${dtStr || ' Cena'}</span>`);
       }
+      if (sh) {
+        const h = Number(sh.total_hours || 0).toFixed(1);
+        pills.push(`<span class="slot-pill slot-notice">✅ ${h}h</span>`);
+      }
       if (noticeMsg) {
         pills.push('<span class="slot-pill slot-notice">📢 Avviso</span>');
       }
       slotsHtml = `<div class="emp-week-slots">${pills.join('')}</div>`;
+    } else if (sh) {
+      const h = Number(sh.total_hours || 0).toFixed(2);
+      const label = sh.status === 'pending_approval' ? '⏳ Straord.' : '⚡ Straord.';
+      slotsHtml = `
+        <div class="emp-week-slots">
+          <span class="slot-pill slot-notice">${label}</span>
+          <span class="slot-pill slot-dinner">${h} h</span>
+        </div>
+      `;
     }
 
     const dayCows = sc ? (cowByDate.get(iso) || []) : [];
