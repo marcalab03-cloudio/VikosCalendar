@@ -262,23 +262,28 @@
           <button id="adm-next-week" class="btn btn-icon" aria-label="Settimana successiva">▶</button>
         </div>
 
-        <div class="card">
+        <!-- Sezione CUCINA -->
+        <div class="card sched-section-card">
           <div class="card-header">
             <div>
-              <h3>Foglio turni della settimana</h3>
-              <span class="muted small-text">Tocca un giorno per espanderlo e assegnare turni e avvisi</span>
+              <h3>👨‍🍳 Cucina</h3>
+              <span class="muted small-text">Turni fissi: copia la settimana scorsa e modifica solo se serve</span>
             </div>
-            <div class="btn-row">
-              <select id="sched-dept-filter" class="select-sm">
-                <option value="all">Tutti i reparti</option>
-                <option value="sala">🍽️ Sala</option>
-                <option value="cucina">👨‍🍳 Cucina</option>
-                <option value="altro">Altro</option>
-              </select>
-              <button type="button" id="btn-copy-prev-week" class="btn btn-secondary btn-sm">📋 Copia sett. scorsa</button>
-            </div>
+            <button type="button" id="btn-copy-cucina" class="btn btn-secondary btn-sm">📋 Copia Cucina sett. scorsa</button>
           </div>
-          <div id="adm-week-days" class="sched-days-list"></div>
+          <div id="sched-table-cucina" class="sched-table-wrap"></div>
+        </div>
+
+        <!-- Sezione SALA -->
+        <div class="card sched-section-card">
+          <div class="card-header">
+            <div>
+              <h3>🍽️ Sala (Camerieri)</h3>
+              <span class="muted small-text">Tocca un giorno per aggiungere o modificare i camerieri e gli avvisi</span>
+            </div>
+            <button type="button" id="btn-copy-sala" class="btn btn-secondary btn-sm">📋 Copia Sala sett. scorsa</button>
+          </div>
+          <div id="sched-table-sala" class="sched-table-wrap"></div>
         </div>
       </section>
 
@@ -647,6 +652,34 @@
       <div class="modal-actions" style="margin-top:16px;">
         <div class="spacer"></div>
         <button type="button" class="btn btn-primary" data-close-modal="notice-modal">Ho capito</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE: MODIFICA TURNI DI UN SINGOLO GIORNO (Admin / Super)            -->
+  <!-- ====================================================================== -->
+  <div id="sched-day-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <div>
+          <h3 id="sched-modal-title">Turni del giorno</h3>
+          <div id="sched-modal-sub" class="muted small-text"></div>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="sched-day-modal">&times;</button>
+      </div>
+
+      <div class="sched-notice-bar" style="border-radius:10px;border:1px solid #fcd34d;margin-bottom:14px;">
+        <input type="text" id="sched-modal-notice" class="sched-notice-input" placeholder="📢 Avviso per chi lavora questo giorno (opzionale)..." maxlength="160" />
+        <button type="button" id="btn-sched-save-notice" class="btn btn-secondary btn-sm">Salva avviso</button>
+      </div>
+
+      <div id="sched-modal-list" class="sched-emp-grid" style="padding:0;"></div>
+
+      <div class="modal-actions" style="margin-top:16px;">
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-primary" data-close-modal="sched-day-modal">Chiudi</button>
       </div>
     </div>
   </div>

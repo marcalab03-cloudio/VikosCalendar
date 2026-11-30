@@ -17,7 +17,7 @@ const state = {
   admYear: new Date().getFullYear(),
   admMonth: new Date().getMonth(),
   admWeekMonday: TU.getMondayOfWeek(new Date()),
-  openSchedDays: new Set(),
+  schedModalState: null, // { dateISO, dept }
   annYear: new Date().getFullYear(),
   admEmployees: [],
   admMonthShifts: [],
@@ -883,110 +883,141 @@ async function renderAdminSchedule() {
     db.getNoticesRange(days[0], days[6])
   ]);
   const noticeMap = new Map(notices.map((n) => [n.work_date, n.message]));
-
-  const deptFilter = $('sched-dept-filter').value;
-  const activeEmps = employees.filter((e) => e.is_active && (deptFilter === 'all' || e.department === deptFilter));
-
   const schedMap = new Map();
   for (const sc of scheduled) {
     schedMap.set(`${sc.user_id}_${sc.work_date}`, sc);
   }
 
-  const container = $('adm-week-days');
-  container.innerHTML = '';
-  const todayISO = TU.todayISO();
+  const cucinaEmps = employees.filter((e) => e.is_active && e.department === 'cucina');
+  const salaEmps = employees.filter((e) => e.is_active && e.department !== 'cucina');
 
-  if (activeEmps.length === 0) {
-    container.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun dipendente attivo in questo reparto.</p>';
+  renderDeptScheduleTable('sched-table-cucina', 'cucina', cucinaEmps, days, schedMap, noticeMap);
+  renderDeptScheduleTable('sched-table-sala', 'sala', salaEmps, days, schedMap, noticeMap);
+}
+
+function renderDeptScheduleTable(containerId, deptKey, emps, days, schedMap, noticeMap) {
+  const wrap = $(containerId);
+  if (emps.length === 0) {
+    wrap.innerHTML = '<p class="muted" style="text-align:center;padding:12px;">Nessun dipendente attivo in questo reparto.</p>';
     return;
   }
+
+  const todayISO = TU.todayISO();
+  const rowsHtml = days.map((iso) => {
+    const lunchPills = [];
+    const dinnerPills = [];
+
+    for (const emp of emps) {
+      const sc = schedMap.get(`${emp.id}_${iso}`);
+      if (!sc) continue;
+      const shortName = escapeHtml(emp.full_name.split(' ')[0]);
+      if (sc.lunch) {
+        const lt = TU.formatTimeShort(sc.lunch_start || '10:00');
+        lunchPills.push(`<span class="sched-pill sched-pill-lunch">${shortName} ${lt}</span>`);
+      }
+      if (sc.dinner) {
+        const dtStr = TU.formatTimeShort(sc.dinner_start || '18:30');
+        dinnerPills.push(`<span class="sched-pill sched-pill-dinner">${shortName} ${dtStr}</span>`);
+      }
+    }
+
+    const dayNotice = noticeMap.get(iso) || '';
+    const noticeBadge = dayNotice ? ' <span class="badge badge-warn" title="Avviso presente">📢</span>' : '';
+    const todayBadge = iso === todayISO ? ' <span class="badge badge-open">Oggi</span>' : '';
+
+    return `
+      <tr class="sched-row ${iso === todayISO ? 'today' : ''}" data-open-sched-day="${iso}" data-sched-dept="${deptKey}">
+        <td class="sched-day-col">${formatDayLabel(iso)}${todayBadge}${noticeBadge}</td>
+        <td><div class="sched-pills-wrap">${lunchPills.length ? lunchPills.join('') : '<span class="sched-empty">—</span>'}</div></td>
+        <td><div class="sched-pills-wrap">${dinnerPills.length ? dinnerPills.join('') : '<span class="sched-empty">—</span>'}</div></td>
+      </tr>
+    `;
+  }).join('');
+
+  wrap.innerHTML = `
+    <table class="sched-table">
+      <thead>
+        <tr>
+          <th>Giorno</th>
+          <th>☀️ Pranzo</th>
+          <th>🌙 Cena</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+  `;
+}
+
+async function openSchedDayModal(dateISO, deptKey) {
+  state.schedModalState = { dateISO, deptKey };
+  const deptTitle = deptKey === 'cucina' ? '👨‍🍳 Cucina' : '🍽️ Sala';
+  $('sched-modal-title').textContent = `${deptTitle} — ${formatDayLabel(dateISO)}`;
+  $('sched-modal-sub').textContent = 'Attiva ☀️ Pranzo o 🌙 Cena e scegli l\'orario di inizio';
+
+  const [employees, scheduled, notices] = await Promise.all([
+    db.getSchedulableEmployees(),
+    db.getAllScheduledRange(dateISO, dateISO),
+    db.getNoticesRange(dateISO, dateISO)
+  ]);
+
+  const deptEmps = employees.filter((e) => e.is_active && (deptKey === 'cucina' ? e.department === 'cucina' : e.department !== 'cucina'));
+  const schedMap = new Map(scheduled.map((sc) => [sc.user_id, sc]));
+  const notice = notices.find((n) => n.work_date === dateISO);
+  $('sched-modal-notice').value = notice?.message || '';
 
   const lunchStartOpts = buildTimeOptions(10, 15);
   const dinnerStartOpts = buildTimeOptions(17, 22);
   const makeTimeOptsHtml = (opts, selected) =>
     opts.map((t) => `<option value="${t}" ${t === selected ? 'selected' : ''}>${t}</option>`).join('');
 
-  for (const iso of days) {
-    let lunchCount = 0;
-    let dinnerCount = 0;
-    for (const emp of activeEmps) {
-      const sc = schedMap.get(`${emp.id}_${iso}`);
-      if (sc?.lunch) lunchCount++;
-      if (sc?.dinner) dinnerCount++;
-    }
+  const listEl = $('sched-modal-list');
+  listEl.innerHTML = deptEmps.map((emp) => {
+    const sc = schedMap.get(emp.id);
+    const lOn = Boolean(sc?.lunch);
+    const dOn = Boolean(sc?.dinner);
+    const lStart = TU.formatTimeShort(sc?.lunch_start || '10:00');
+    const dStart = TU.formatTimeShort(sc?.dinner_start || '18:30');
 
-    const dayCard = document.createElement('div');
-    const isOpen = state.openSchedDays.has(iso);
-    dayCard.className = `sched-day-card ${iso === todayISO ? 'today' : ''} ${isOpen ? 'expanded' : ''}`;
+    const lunchTimeSelect = lOn
+      ? `<select class="sched-time-select" title="Orario inizio Pranzo"
+           data-sched-time="lunch" data-sched-uid="${emp.id}" data-sched-date="${dateISO}"
+           data-lunch="true" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">
+           ${makeTimeOptsHtml(lunchStartOpts, lStart)}
+         </select>`
+      : '';
 
-    const rowsHtml = activeEmps.map((emp) => {
-      const sc = schedMap.get(`${emp.id}_${iso}`);
-      const lOn = Boolean(sc?.lunch);
-      const dOn = Boolean(sc?.dinner);
-      const lStart = TU.formatTimeShort(sc?.lunch_start || '10:00');
-      const dStart = TU.formatTimeShort(sc?.dinner_start || '18:30');
+    const dinnerTimeSelect = dOn
+      ? `<select class="sched-time-select" title="Orario inizio Cena"
+           data-sched-time="dinner" data-sched-uid="${emp.id}" data-sched-date="${dateISO}"
+           data-lunch="${lOn}" data-dinner="true" data-lunch-start="${lStart}" data-dinner-start="${dStart}">
+           ${makeTimeOptsHtml(dinnerStartOpts, dStart)}
+         </select>`
+      : '';
 
-      const lunchTimeSelect = lOn
-        ? `<select class="sched-time-select" title="Orario inizio Pranzo"
-             data-sched-time="lunch" data-sched-uid="${emp.id}" data-sched-date="${iso}"
-             data-lunch="true" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">
-             ${makeTimeOptsHtml(lunchStartOpts, lStart)}
-           </select>`
-        : '';
-
-      const dinnerTimeSelect = dOn
-        ? `<select class="sched-time-select" title="Orario inizio Cena"
-             data-sched-time="dinner" data-sched-uid="${emp.id}" data-sched-date="${iso}"
-             data-lunch="${lOn}" data-dinner="true" data-lunch-start="${lStart}" data-dinner-start="${dStart}">
-             ${makeTimeOptsHtml(dinnerStartOpts, dStart)}
-           </select>`
-        : '';
-
-      return `
-        <div class="sched-emp-row">
-          <div>
-            <strong>${escapeHtml(emp.full_name)}</strong> ${deptBadge(emp.department)}
-          </div>
-          <div class="sched-toggle-group">
-            <span class="sched-slot-wrap">
-              <button type="button" class="sched-toggle ${lOn ? 'active-lunch' : ''}"
-                data-sched-uid="${emp.id}" data-sched-date="${iso}" data-sched-slot="lunch"
-                data-lunch="${lOn}" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">☀️ Pranzo</button>
-              ${lunchTimeSelect}
-            </span>
-            <span class="sched-slot-wrap">
-              <button type="button" class="sched-toggle ${dOn ? 'active-dinner' : ''}"
-                data-sched-uid="${emp.id}" data-sched-date="${iso}" data-sched-slot="dinner"
-                data-lunch="${lOn}" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">🌙 Cena</button>
-              ${dinnerTimeSelect}
-            </span>
-          </div>
+    return `
+      <div class="sched-emp-row">
+        <div>
+          <strong>${escapeHtml(emp.full_name)}</strong> ${deptBadge(emp.department)}
         </div>
-      `;
-    }).join('');
-
-    const dayNotice = noticeMap.get(iso) || '';
-    const noticeBadge = dayNotice ? '<span class="badge badge-warn">📢 Avviso</span>' : '';
-    dayCard.innerHTML = `
-      <div class="sched-day-head" data-toggle-day="${iso}">
-        <span class="sched-day-title">
-          <span class="sched-chevron">${isOpen ? '▾' : '▸'}</span>
-          ${formatDayLabel(iso)}
-          ${iso === todayISO ? '<span class="badge badge-open">Oggi</span>' : ''}
-          ${noticeBadge}
-        </span>
-        <span class="muted small-text">☀️ <strong>${lunchCount}</strong> • 🌙 <strong>${dinnerCount}</strong></span>
-      </div>
-      <div class="sched-day-body ${isOpen ? '' : 'hidden'}">
-        <div class="sched-notice-bar">
-          <input type="text" class="sched-notice-input" data-notice-input="${iso}" value="${escapeHtml(dayNotice)}" placeholder="📢 Avviso per chi lavora questo giorno (opzionale)..." maxlength="160" />
-          <button type="button" class="btn btn-secondary btn-sm" data-save-notice="${iso}">Salva avviso</button>
+        <div class="sched-toggle-group">
+          <span class="sched-slot-wrap">
+            <button type="button" class="sched-toggle ${lOn ? 'active-lunch' : ''}"
+              data-sched-uid="${emp.id}" data-sched-date="${dateISO}" data-sched-slot="lunch"
+              data-lunch="${lOn}" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">☀️ Pranzo</button>
+            ${lunchTimeSelect}
+          </span>
+          <span class="sched-slot-wrap">
+            <button type="button" class="sched-toggle ${dOn ? 'active-dinner' : ''}"
+              data-sched-uid="${emp.id}" data-sched-date="${dateISO}" data-sched-slot="dinner"
+              data-lunch="${lOn}" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">🌙 Cena</button>
+            ${dinnerTimeSelect}
+          </span>
         </div>
-        <div class="sched-emp-grid">${rowsHtml}</div>
       </div>
     `;
-    container.appendChild(dayCard);
-  }
+  }).join('');
+
+  openModal('sched-day-modal');
 }
 
 async function renderAdminSummary() {
@@ -2102,7 +2133,7 @@ function bindEvents() {
     });
   });
 
-  // Admin: Pianificazione settimanale (settimana prec/succ, filtro, copia, toggle Pranzo/Cena)
+  // Admin: Pianificazione settimanale (settimana prec/succ, copia Cucina/Sala, modale giorno)
   $('adm-prev-week').addEventListener('click', () => {
     state.admWeekMonday.setDate(state.admWeekMonday.getDate() - 7);
     renderAdminSchedule();
@@ -2111,50 +2142,52 @@ function bindEvents() {
     state.admWeekMonday.setDate(state.admWeekMonday.getDate() + 7);
     renderAdminSchedule();
   });
-  $('sched-dept-filter').addEventListener('change', renderAdminSchedule);
 
-  $('btn-copy-prev-week').addEventListener('click', async () => {
+  async function copyDeptFromPrevWeek(deptKey, label) {
     const prevMon = new Date(state.admWeekMonday.getTime());
     prevMon.setDate(prevMon.getDate() - 7);
     const fromDays = TU.getWeekDays(prevMon);
     const toDays = TU.getWeekDays(state.admWeekMonday);
-    const count = await db.copyWeekSchedule(fromDays, toDays);
+    const count = await db.copyWeekSchedule(fromDays, toDays, deptKey);
     if (count === 0) {
-      showToast('La settimana precedente non ha turni pianificati.');
+      showToast(`La settimana scorsa non ha turni per ${label}.`);
     } else {
-      showToast(`Copiati ${count} turni dalla settimana scorsa!`);
+      showToast(`Copiati ${count} turni (${label}) dalla settimana scorsa!`);
       await renderAdminSchedule();
     }
+  }
+
+  $('btn-copy-cucina').addEventListener('click', () => copyDeptFromPrevWeek('cucina', 'Cucina'));
+  $('btn-copy-sala').addEventListener('click', () => copyDeptFromPrevWeek('sala', 'Sala'));
+
+  // Click su una riga della tabella Cucina o Sala -> apre la modale di quel giorno
+  ['sched-table-cucina', 'sched-table-sala'].forEach((tableId) => {
+    $(tableId).addEventListener('click', (e) => {
+      const row = e.target.closest('tr[data-open-sched-day]');
+      if (!row) return;
+      openSchedDayModal(row.getAttribute('data-open-sched-day'), row.getAttribute('data-sched-dept'));
+    });
   });
 
-  $('adm-week-days').addEventListener('click', async (e) => {
-    const toggleHead = e.target.closest('[data-toggle-day]');
-    if (toggleHead) {
-      const iso = toggleHead.getAttribute('data-toggle-day');
-      if (state.openSchedDays.has(iso)) state.openSchedDays.delete(iso);
-      else state.openSchedDays.add(iso);
-      await renderAdminSchedule();
-      return;
-    }
+  // Salva avviso dalla modale del giorno
+  $('btn-sched-save-notice').addEventListener('click', async () => {
+    if (!state.schedModalState) return;
+    const text = $('sched-modal-notice').value.trim();
+    await withLoading($('btn-sched-save-notice'), '...', async () => {
+      try {
+        await db.setDayNotice(state.schedModalState.dateISO, text);
+        showToast(text ? 'Avviso del giorno salvato!' : 'Avviso rimosso.');
+        await renderAdminSchedule();
+      } catch (err) {
+        showToast('Errore salvataggio avviso: ' + err.message);
+      }
+    });
+  });
 
-    const saveNoticeBtn = e.target.closest('button[data-save-notice]');
-    if (saveNoticeBtn) {
-      const workDate = saveNoticeBtn.getAttribute('data-save-notice');
-      const input = $('adm-week-days').querySelector(`input[data-notice-input="${workDate}"]`);
-      const text = input ? input.value.trim() : '';
-      await withLoading(saveNoticeBtn, '...', async () => {
-        try {
-          await db.setDayNotice(workDate, text);
-          showToast(text ? 'Avviso del giorno salvato!' : 'Avviso rimosso.');
-        } catch (err) {
-          showToast('Errore salvataggio avviso: ' + err.message);
-        }
-      });
-      return;
-    }
-
+  // Toggle Pranzo/Cena e cambio orario nella modale del giorno
+  $('sched-modal-list').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-sched-uid]');
-    if (!btn) return;
+    if (!btn || !state.schedModalState) return;
     const userId = btn.getAttribute('data-sched-uid');
     const workDate = btn.getAttribute('data-sched-date');
     const slot = btn.getAttribute('data-sched-slot');
@@ -2166,15 +2199,18 @@ function bindEvents() {
     if (slot === 'dinner') dinner = !dinner;
     try {
       await db.setScheduledShift({ userId, workDate, lunch, lunchStart, dinner, dinnerStart });
-      await renderAdminSchedule();
+      await Promise.all([
+        openSchedDayModal(state.schedModalState.dateISO, state.schedModalState.deptKey),
+        renderAdminSchedule()
+      ]);
     } catch (err) {
       showToast('Errore salvataggio turno: ' + err.message);
     }
   });
 
-  $('adm-week-days').addEventListener('change', async (e) => {
+  $('sched-modal-list').addEventListener('change', async (e) => {
     const sel = e.target.closest('select[data-sched-time]');
-    if (!sel) return;
+    if (!sel || !state.schedModalState) return;
     const userId = sel.getAttribute('data-sched-uid');
     const workDate = sel.getAttribute('data-sched-date');
     const slot = sel.getAttribute('data-sched-time');
@@ -2187,7 +2223,10 @@ function bindEvents() {
     try {
       await db.setScheduledShift({ userId, workDate, lunch, lunchStart, dinner, dinnerStart });
       showToast('Orario di inizio aggiornato!');
-      await renderAdminSchedule();
+      await Promise.all([
+        openSchedDayModal(state.schedModalState.dateISO, state.schedModalState.deptKey),
+        renderAdminSchedule()
+      ]);
     } catch (err) {
       showToast('Errore aggiornamento orario: ' + err.message);
     }

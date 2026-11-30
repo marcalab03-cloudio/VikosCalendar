@@ -677,13 +677,18 @@ class DemoDataService {
     this._save(db);
   }
 
-  async copyWeekSchedule(fromDays, toDays) {
+  async copyWeekSchedule(fromDays, toDays, deptFilter = 'all') {
     const db = this._load();
     db.scheduled_shifts = db.scheduled_shifts || [];
     const fromSet = new Map();
     fromDays.forEach((d, idx) => fromSet.set(d, idx));
 
-    const sourceItems = db.scheduled_shifts.filter((sc) => fromSet.has(sc.work_date) && (sc.lunch || sc.dinner));
+    const empDeptMap = new Map(db.profiles.map((p) => [p.id, p.department]));
+    const sourceItems = db.scheduled_shifts.filter((sc) => {
+      if (!fromSet.has(sc.work_date) || (!sc.lunch && !sc.dinner)) return false;
+      if (deptFilter === 'all') return true;
+      return empDeptMap.get(sc.user_id) === deptFilter;
+    });
     for (const item of sourceItems) {
       const dayIdx = fromSet.get(item.work_date);
       const targetDate = toDays[dayIdx];
@@ -1150,12 +1155,20 @@ class SupabaseDataService {
     if (error) throw new Error(error.message);
   }
 
-  async copyWeekSchedule(fromDays, toDays) {
-    const sourceItems = await this.getAllScheduledRange(fromDays[0], fromDays[6]);
-    if (sourceItems.length === 0) return 0;
+  async copyWeekSchedule(fromDays, toDays, deptFilter = 'all') {
+    const [sourceItems, emps] = await Promise.all([
+      this.getAllScheduledRange(fromDays[0], fromDays[6]),
+      deptFilter === 'all' ? Promise.resolve([]) : this.getSchedulableEmployees()
+    ]);
+    const empDeptMap = new Map(emps.map((e) => [e.id, e.department]));
+    const filtered = sourceItems.filter((item) => {
+      if (deptFilter === 'all') return true;
+      return empDeptMap.get(item.user_id) === deptFilter;
+    });
+    if (filtered.length === 0) return 0;
     const fromMap = new Map();
     fromDays.forEach((d, idx) => fromMap.set(d, idx));
-    const rows = sourceItems.map((item) => ({
+    const rows = filtered.map((item) => ({
       user_id: item.user_id,
       work_date: toDays[fromMap.get(item.work_date)],
       lunch: Boolean(item.lunch),
