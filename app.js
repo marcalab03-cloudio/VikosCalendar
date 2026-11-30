@@ -524,7 +524,7 @@ async function focusHeroOnDate(iso) {
     const dayCows = sc ? coworkers.filter((c) => c.user_id !== state.user.id) : [];
     const weekNotices = state.heroCards[0]?.weekNotices || [];
 
-    state.heroCards.unshift({
+    state.heroCards.push({
       dateISO: iso,
       sched: sc,
       shift: sh,
@@ -532,7 +532,9 @@ async function focusHeroOnDate(iso) {
       coworkers: dayCows,
       weekNotices
     });
-    state.heroIndex = 0;
+    // Mantiene sempre l'ordine cronologico inverso (dal più recente al più vecchio)
+    state.heroCards.sort((a, b) => b.dateISO.localeCompare(a.dateISO));
+    state.heroIndex = state.heroCards.findIndex((c) => c.dateISO === iso);
     drawCurrentHeroCard();
   }
   $('emp-today-hero').scrollIntoView({ behavior: 'smooth', block: 'center' });
