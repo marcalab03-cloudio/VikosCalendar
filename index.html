@@ -183,17 +183,8 @@
       <!-- Stato pagamento del mese (visibile al dipendente se impostato dal capo) -->
       <div id="emp-payment-banner" class="emp-payment-banner hidden"></div>
 
-      <!-- Lista giorni in turno del mese -->
-      <section class="card">
-        <div class="card-header">
-          <div>
-            <h3>Ore lavorate nel mese</h3>
-            <span class="muted small-text">Compaiono solo i giorni in turno e gli straordinari</span>
-          </div>
-          <button id="btn-extra-shift" class="btn btn-accent btn-sm">⚡ + Straordinario</button>
-        </div>
-        <div id="emp-days-list" class="days-list"></div>
-      </section>
+      <!-- Pulsante inserimento turno straordinario -->
+      <button id="btn-extra-shift" class="btn btn-accent btn-full">⚡ + Inserisci turno straordinario</button>
       </div>
 
       <!-- Panoramica Annuale Dipendente -->
@@ -324,6 +315,16 @@
           </div>
           <div id="adm-summary-list" class="summary-list"></div>
         </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>📜 Tutti i turni del mese (giorno per giorno)</h3>
+              <span class="muted small-text">Storico completo del mese selezionato • tocca un turno per modificarlo</span>
+            </div>
+          </div>
+          <div id="adm-all-shifts-list" class="days-list"></div>
+        </div>
       </section>
 
       <!-- TAB 2: PANORAMICA ANNUALE -->
@@ -443,8 +444,8 @@
           ⚡ <strong>Turno straordinario:</strong> non eri in programma questo giorno. Il turno verrà inviato al Capo per la conferma manuale.
         </div>
         <label id="shift-date-picker-row" class="field hidden">
-          <span>Giorno del turno straordinario (oggi o ieri)</span>
-          <select id="shift-extra-date"></select>
+          <span>Giorno del turno straordinario</span>
+          <input type="date" id="shift-extra-date" />
         </label>
 
         <!-- Pranzo -->

@@ -555,14 +555,10 @@ async function renderEmployeeMonth() {
   $('emp-month-label').textContent = formatMonthTitle(state.empYear, state.empMonth);
   $('emp-kpi-rate').textContent = `${Number(state.user.hourly_rate || 0).toLocaleString('it-IT', { minimumFractionDigits: 2 })} €/h`;
 
-  const { start, end, lastDay } = TU.getMonthRange(state.empYear, state.empMonth);
-  const [shifts, payment, scheduled] = await Promise.all([
+  const [shifts, payment] = await Promise.all([
     db.getUserShifts(state.user.id, state.empYear, state.empMonth),
-    db.getUserMonthPayment(state.user.id, state.empYear, state.empMonth),
-    db.getUserScheduledRange(state.user.id, start, end)
+    db.getUserMonthPayment(state.user.id, state.empYear, state.empMonth)
   ]);
-  const shiftMap = new Map(shifts.map((s) => [s.work_date, s]));
-  const schedMap = new Map(scheduled.map((sc) => [sc.work_date, sc]));
 
   let totalHours = 0;
   let totalEarn = 0;
@@ -598,105 +594,6 @@ async function renderEmployeeMonth() {
     `;
   } else {
     payBanner.classList.add('hidden');
-  }
-
-  // Mostra SOLO i giorni del mese (fino a oggi) in cui il dipendente era in turno oppure ha già un turno/straordinario
-  const todayISO = TU.todayISO();
-  const listEl = $('emp-days-list');
-  listEl.innerHTML = '';
-
-  const daysToShow = [];
-  for (let d = lastDay; d >= 1; d--) {
-    const iso = `${state.empYear}-${String(state.empMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    if (iso > todayISO) continue;
-    if (schedMap.has(iso) || shiftMap.has(iso)) {
-      daysToShow.push(iso);
-    }
-  }
-
-  if (daysToShow.length === 0) {
-    listEl.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun turno assegnato o lavorato finora in questo mese.</p>';
-    return;
-  }
-
-  for (const iso of daysToShow) {
-    const shift = shiftMap.get(iso);
-    const sched = schedMap.get(iso);
-    const editable = TU.isEditableByEmployee(iso);
-    const row = document.createElement('div');
-    row.className = `day-row ${editable ? 'editable' : 'locked'} ${shift ? 'has-shift' : ''}`;
-
-    let statusBadge = editable
-      ? (TU.isLateEdit(iso)
-          ? '<span class="badge badge-warn">⚠️ Modifica (&gt;5gg, avvisa Capo)</span>'
-          : '<span class="badge badge-open">Inserisci/Modifica</span>')
-      : '<span class="badge badge-lock">🔒 Bloccato</span>';
-
-    if (shift?.status === 'pending_approval') {
-      statusBadge = shift.is_late_edit
-        ? '<span class="badge badge-pending">🕒 Modifica &gt;5gg in attesa del Capo</span>'
-        : '<span class="badge badge-pending">⏳ Straordinario in attesa del Capo</span>';
-    } else if (shift?.status === 'rejected') {
-      statusBadge = '<span class="badge badge-rejected">❌ Non approvato</span>';
-    } else if (shift?.is_extra) {
-      statusBadge += ' <span class="badge badge-paid">⚡ Straordinario confermato</span>';
-    }
-
-    let shiftDesc = '';
-    let rightHtml = '<div class="day-hours muted">—</div>';
-
-    if (shift) {
-      const parts = [];
-      if (shift.lunch_start && shift.lunch_end) {
-        parts.push(`☀️ Pranzo ${TU.formatTimeShort(shift.lunch_start)}–${TU.formatTimeShort(shift.lunch_end)}`);
-      }
-      if (shift.dinner_start && shift.dinner_end) {
-        parts.push(`🌙 Cena ${TU.formatTimeShort(shift.dinner_start)}–${TU.formatTimeShort(shift.dinner_end)}`);
-      }
-      if (shift.notes) {
-        parts.push(`📝 ${escapeHtml(shift.notes)}`);
-      }
-      shiftDesc = parts.join(' &nbsp;•&nbsp; ');
-
-      const h = Number(shift.total_hours || 0);
-      const rate = Number(shift.hourly_rate_snapshot || state.user.hourly_rate || 0);
-      rightHtml = isShiftApproved(shift)
-        ? `<div class="day-hours">${h.toFixed(2)} h</div><div class="day-earn">${TU.formatEur(h * rate)}</div>`
-        : `<div class="day-hours muted">${h.toFixed(2)} h</div><div class="muted small-text">${shift.status === 'pending_approval' ? 'In attesa' : 'Non contato'}</div>`;
-    } else if (sched) {
-      const sp = [];
-      if (sched.lunch) sp.push(`☀️ Pranzo (dalle ${TU.formatTimeShort(sched.lunch_start || '10:00')})`);
-      if (sched.dinner) sp.push(`🌙 Cena (dalle ${TU.formatTimeShort(sched.dinner_start || '18:30')})`);
-      shiftDesc = `<span class="muted">In turno: ${sp.join(' + ')} — <strong>tocca per inserire fine turno</strong></span>`;
-    }
-
-    row.innerHTML = `
-      <div class="day-main">
-        <div class="day-title">${formatDayLabel(iso)} ${statusBadge}</div>
-        <div class="day-shifts-text">${shiftDesc}</div>
-      </div>
-      <div class="day-right">${rightHtml}</div>
-    `;
-
-    if (editable) {
-      row.addEventListener('click', () => {
-        openShiftModal({
-          userId: state.user.id,
-          empName: state.user.full_name,
-          workDate: iso,
-          rate: Number(shift?.hourly_rate_snapshot || state.user.hourly_rate || 0),
-          isAdminOverride: false,
-          scheduledHint: sched || null,
-          existingShift: shift || null
-        });
-      });
-    } else if (shift) {
-      row.addEventListener('click', () => {
-        showToast('Turno bloccato (oltre 24h). Chiedi al capo se serve una correzione.');
-      });
-    }
-
-    listEl.appendChild(row);
   }
 }
 
@@ -1065,6 +962,66 @@ async function renderAdminSummary() {
   $('adm-kpi-hours').textContent = `${teamHours.toFixed(2)} h`;
   $('adm-kpi-total').textContent = TU.formatEur(teamEuro);
   $('adm-kpi-active').textContent = String(activeWithShifts);
+
+  // Cronologia completa di TUTTI i turni del mese (giorno per giorno, più recenti in alto)
+  const empById = new Map(employees.map((e) => [e.id, e]));
+  const allShiftsEl = $('adm-all-shifts-list');
+  allShiftsEl.innerHTML = '';
+
+  const filteredAllShifts = shifts
+    .filter((s) => {
+      const e = empById.get(s.user_id);
+      return e && (deptFilter === 'all' || e.department === deptFilter);
+    })
+    .sort((a, b) => b.work_date.localeCompare(a.work_date));
+
+  if (filteredAllShifts.length === 0) {
+    allShiftsEl.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun turno registrato in questo mese.</p>';
+    return;
+  }
+
+  for (const s of filteredAllShifts) {
+    const emp = empById.get(s.user_id);
+    const h = Number(s.total_hours || 0);
+    const rate = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+    const parts = [];
+    if (s.lunch_start && s.lunch_end) parts.push(`☀️ ${TU.formatTimeShort(s.lunch_start)}–${TU.formatTimeShort(s.lunch_end)}`);
+    if (s.dinner_start && s.dinner_end) parts.push(`🌙 ${TU.formatTimeShort(s.dinner_start)}–${TU.formatTimeShort(s.dinner_end)}`);
+    if (s.notes) parts.push(`📝 ${escapeHtml(s.notes)}`);
+
+    const longWarnText = getShiftLongWarning(s);
+    const badges = [
+      deptBadge(emp.department),
+      s.status === 'pending_approval' ? '<span class="badge badge-pending">⏳ In attesa</span>' : '',
+      s.status === 'rejected' ? '<span class="badge badge-rejected">❌ Rifiutato</span>' : '',
+      s.is_extra && isShiftApproved(s) ? '<span class="badge badge-paid">⚡ Extra</span>' : '',
+      longWarnText ? `<span class="badge badge-warn">${longWarnText}</span>` : ''
+    ].filter(Boolean).join(' ');
+
+    const row = document.createElement('div');
+    row.className = 'day-row editable has-shift';
+    row.innerHTML = `
+      <div class="day-main">
+        <div class="day-title">${formatDayLabel(s.work_date)} — ${escapeHtml(emp.full_name)} ${badges}</div>
+        <div class="day-shifts-text">${parts.join(' • ')}</div>
+      </div>
+      <div class="day-right">
+        <div class="day-hours">${h.toFixed(2)} h</div>
+        <div class="day-earn">${isShiftApproved(s) ? TU.formatEur(h * rate) : 'Non contato'}</div>
+      </div>
+    `;
+    row.addEventListener('click', () => {
+      openShiftModal({
+        userId: emp.id,
+        empName: emp.full_name,
+        workDate: s.work_date,
+        rate,
+        isAdminOverride: true,
+        existingShift: s
+      });
+    });
+    allShiftsEl.appendChild(row);
+  }
 }
 
 async function openEmployeeDetailModal(emp) {
@@ -1422,12 +1379,12 @@ function openShiftModal(target) {
 
   if (isExtraMode) {
     const todayISO = TU.todayISO();
-    const yestISO = TU.yesterdayISO();
-    $('shift-extra-date').innerHTML = `
-      <option value="${todayISO}">Oggi — ${formatDayLabel(todayISO)}</option>
-      <option value="${yestISO}">Ieri — ${formatDayLabel(yestISO)}</option>
-    `;
-    $('shift-extra-date').value = target.workDate || todayISO;
+    const minD = new Date();
+    minD.setDate(minD.getDate() - 31);
+    const dateInput = $('shift-extra-date');
+    dateInput.max = todayISO;
+    dateInput.min = TU.toDateISO(minD);
+    dateInput.value = target.workDate || todayISO;
     $('shift-modal-title').textContent = 'Richiesta Turno Straordinario';
     $('shift-modal-subtitle').textContent = 'Verrà inviato al Capo per approvazione manuale';
   } else {
