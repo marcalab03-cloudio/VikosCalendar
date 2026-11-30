@@ -123,10 +123,15 @@
 
       <!-- Sezione personale dipendente -->
       <div id="emp-personal-section" class="stack-lg">
-      <!-- HERO CARD DI OGGI (subito visibile in grande al login su cellulare) -->
+      <!-- HERO CARD DI OGGI / ULTIMI 7 TURNI (subito visibile in grande al login su cellulare) -->
       <section id="emp-today-hero" class="today-hero">
         <div class="today-hero-top">
-          <span class="today-hero-eyebrow">OGGI</span>
+          <div class="hero-pager">
+            <span id="today-hero-eyebrow" class="today-hero-eyebrow">OGGI</span>
+            <span id="hero-counter" class="hero-counter">1 / 1</span>
+            <button type="button" id="btn-hero-prev" class="btn-hero-nav" title="Turno precedente (swipe su)">▲</button>
+            <button type="button" id="btn-hero-next" class="btn-hero-nav" title="Turno successivo (swipe giù)">▼</button>
+          </div>
           <span id="today-hero-status" class="badge"></span>
         </div>
         <h2 id="today-hero-date" class="today-hero-date">Oggi</h2>
@@ -135,7 +140,7 @@
           <button type="button" id="btn-hero-hours" class="btn btn-hero-primary">⏱️ Inserisci orari</button>
           <button type="button" id="btn-hero-notices" class="btn btn-hero-secondary">📢 Avvisi</button>
         </div>
-        <div class="today-hero-hint">💡 Tocca un tasto oppure fai swipe ➡️ (orari) o ⬅️ (avvisi)</div>
+        <div class="today-hero-hint">💡 Swipe ⬆️⬇️ ultimi 7 turni • ➡️ orari • ⬅️ avvisi</div>
       </section>
 
       <!-- Pianificazione Settimanale (i turni assegnati dal Capo) -->

@@ -656,8 +656,40 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  touch-action: pan-y;
+  touch-action: none;
   transition: transform 0.15s ease;
+}
+
+.hero-pager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hero-counter {
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.2);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.btn-hero-nav {
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.15);
+  color: #fff;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  font-size: 0.7rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.btn-hero-nav:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .today-hero.is-off {

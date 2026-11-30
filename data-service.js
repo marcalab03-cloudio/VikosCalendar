@@ -24,10 +24,22 @@ window.TimeUtils = {
     return this.toDateISO(d);
   },
 
-  // Controllo UI: oggi o ieri (finestra 24h dalla fine del giorno del turno).
-  // Su Supabase questo controllo è replicato e imposto lato server tramite RLS!
+  daysSince(workDateISO) {
+    const [y, m, d] = workDateISO.split('-').map(Number);
+    const shiftDay = new Date(y, m - 1, d);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((today - shiftDay) / (1000 * 60 * 60 * 24));
+  },
+
+  // Il dipendente può modificare turni degli ultimi 31 giorni; se > 5 giorni scatta alert all'Admin!
   isEditableByEmployee(workDateISO) {
-    return workDateISO === this.todayISO() || workDateISO === this.yesterdayISO();
+    const diff = this.daysSince(workDateISO);
+    return diff >= 0 && diff <= 31;
+  },
+
+  isLateEdit(workDateISO) {
+    return this.daysSince(workDateISO) > 5;
   },
 
   calcIntervalHours(startStr, endStr, allowMidnightWrap = true) {
@@ -366,6 +378,13 @@ class DemoDataService {
     return list[0] || null;
   }
 
+  async getUserShiftsRange(userId, startISO, endISO) {
+    const db = this._load();
+    return db.shifts
+      .filter((s) => s.user_id === userId && s.work_date >= startISO && s.work_date <= endISO)
+      .sort((a, b) => b.work_date.localeCompare(a.work_date));
+  }
+
   async getUserShifts(userId, year, monthIndex) {
     const db = this._load();
     const { start, end } = window.TimeUtils.getMonthRange(year, monthIndex);
@@ -410,6 +429,7 @@ class DemoDataService {
 
     const nowIso = new Date().toISOString();
     let isExtra = false;
+    let isLateEdit = false;
     let status = 'approved';
     if (!isAdminOverride) {
       const sc = (db.scheduled_shifts || []).find(
@@ -417,8 +437,9 @@ class DemoDataService {
       );
       const lunchCovered = !lunchStart || Boolean(sc?.lunch);
       const dinnerCovered = !dinnerStart || Boolean(sc?.dinner);
-      if (!sc || !lunchCovered || !dinnerCovered) {
-        isExtra = true;
+      isExtra = !sc || !lunchCovered || !dinnerCovered;
+      isLateEdit = window.TimeUtils.isLateEdit(workDate);
+      if (isExtra || isLateEdit) {
         status = 'pending_approval';
       }
     }
@@ -434,6 +455,7 @@ class DemoDataService {
       existing.updated_by_admin = Boolean(isAdminOverride);
       if (!isAdminOverride) {
         existing.is_extra = isExtra;
+        existing.is_late_edit = isLateEdit;
         existing.status = status;
       } else {
         existing.status = 'approved';
@@ -451,13 +473,14 @@ class DemoDataService {
         hourly_rate_snapshot: Number(profile.hourly_rate || 0),
         notes: notes || '',
         is_extra: isExtra,
+        is_late_edit: isLateEdit,
         status,
         updated_at: nowIso,
         updated_by_admin: Boolean(isAdminOverride)
       });
     }
     this._save(db);
-    return { isExtra, status };
+    return { isExtra, isLateEdit, status };
   }
 
   async deleteShift({ userId, workDate, isAdminOverride }) {
@@ -767,6 +790,18 @@ class SupabaseDataService {
     return (data && data[0]) || null;
   }
 
+  async getUserShiftsRange(userId, startISO, endISO) {
+    const { data, error } = await this.client
+      .from('shifts')
+      .select('*')
+      .eq('user_id', userId)
+      .gte('work_date', startISO)
+      .lte('work_date', endISO)
+      .order('work_date', { ascending: false });
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
   async getUserShifts(userId, year, monthIndex) {
     const { start, end } = window.TimeUtils.getMonthRange(year, monthIndex);
     const { data, error } = await this.client
@@ -818,15 +853,19 @@ class SupabaseDataService {
     const { data, error } = await this.client
       .from('shifts')
       .upsert(payload, { onConflict: 'user_id,work_date' })
-      .select('is_extra, status')
+      .select('is_extra, is_late_edit, status')
       .single();
     if (error) {
       if (error.message.toLowerCase().includes('row-level security')) {
-        throw new Error('Turno bloccato lato server: sono passate più di 24 ore.');
+        throw new Error('Turno non modificabile (oltre 31 giorni).');
       }
       throw new Error(error.message);
     }
-    return { isExtra: Boolean(data?.is_extra), status: data?.status || 'approved' };
+    return {
+      isExtra: Boolean(data?.is_extra),
+      isLateEdit: Boolean(data?.is_late_edit),
+      status: data?.status || 'approved'
+    };
   }
 
   async deleteShift({ userId, workDate }) {

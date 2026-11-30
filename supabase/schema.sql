@@ -39,6 +39,7 @@ create table if not exists public.shifts (
   hourly_rate_snapshot numeric(8,2) not null default 0.00,
   notes text default '',
   is_extra boolean not null default false,
+  is_late_edit boolean not null default false,
   status text not null default 'approved' check (status in ('approved', 'pending_approval', 'rejected')),
   updated_by_admin boolean not null default false,
   created_at timestamptz not null default now(),
@@ -140,7 +141,8 @@ begin
 end;
 $$;
 
--- Restituisce gli straordinari in attesa di conferma (per Admin e Super, senza esporre paghe)
+-- Restituisce gli straordinari e le modifiche tardive (>5gg) in attesa di conferma
+drop function if exists public.get_pending_extra_shifts();
 create or replace function public.get_pending_extra_shifts()
 returns table (
   id uuid,
@@ -152,6 +154,8 @@ returns table (
   dinner_end time,
   total_hours numeric,
   notes text,
+  is_extra boolean,
+  is_late_edit boolean,
   full_name text,
   department text
 )
@@ -166,6 +170,7 @@ begin
   return query
     select s.id, s.user_id, s.work_date, s.lunch_start, s.lunch_end,
            s.dinner_start, s.dinner_end, s.total_hours, s.notes,
+           s.is_extra, s.is_late_edit,
            p.full_name, p.department
     from public.shifts s
     join public.profiles p on p.id = s.user_id
@@ -272,7 +277,7 @@ begin
   new.updated_at := now();
   new.updated_by_admin := caller_admin;
 
-  -- Controllo automatico Turno Regolare vs Straordinario (impossibile da aggirare dal client)
+  -- Controllo automatico Turno Regolare vs Straordinario + Modifica Tardiva (>5 giorni)
   if not caller_admin then
     select exists (
       select 1 from public.scheduled_shifts
@@ -283,12 +288,13 @@ begin
         and (lunch = true or dinner = true)
     ) into is_sched;
 
-    if is_sched then
-      new.is_extra := false;
-      new.status := 'approved';
-    else
-      new.is_extra := true;
+    new.is_extra := not is_sched;
+    new.is_late_edit := (((now() at time zone 'Europe/Rome')::date - new.work_date) > 5);
+
+    if new.is_extra or new.is_late_edit then
       new.status := 'pending_approval';
+    else
+      new.status := 'approved';
     end if;
   end if;
 
@@ -384,39 +390,38 @@ for select using (
   or public.is_admin()
 );
 
--- Dipendente attivo può inserire SOLO i propri turni di oggi o di ieri (finestra 24h)
--- Nota: usa timezone 'Europe/Rome' lato server (impossibile da aggirare dal telefono)
+-- Dipendente attivo può inserire i propri turni (ultimi 31 giorni; oltre 5 giorni scatta alert automatico)
 drop policy if exists "shifts_employee_insert" on public.shifts;
 create policy "shifts_employee_insert" on public.shifts
 for insert with check (
   user_id = auth.uid()
   and public.is_active_user()
-  and work_date >= ((now() at time zone 'Europe/Rome')::date - 1)
+  and work_date >= ((now() at time zone 'Europe/Rome')::date - 31)
   and work_date <= ((now() at time zone 'Europe/Rome')::date)
 );
 
--- Dipendente attivo può modificare SOLO i propri turni di oggi o di ieri
+-- Dipendente attivo può modificare i propri turni (oltre 5 giorni scatta alert automatico)
 drop policy if exists "shifts_employee_update" on public.shifts;
 create policy "shifts_employee_update" on public.shifts
 for update using (
   user_id = auth.uid()
   and public.is_active_user()
-  and work_date >= ((now() at time zone 'Europe/Rome')::date - 1)
+  and work_date >= ((now() at time zone 'Europe/Rome')::date - 31)
   and work_date <= ((now() at time zone 'Europe/Rome')::date)
 ) with check (
   user_id = auth.uid()
   and public.is_active_user()
-  and work_date >= ((now() at time zone 'Europe/Rome')::date - 1)
+  and work_date >= ((now() at time zone 'Europe/Rome')::date - 31)
   and work_date <= ((now() at time zone 'Europe/Rome')::date)
 );
 
--- Dipendente attivo può eliminare SOLO i propri turni di oggi o di ieri
+-- Dipendente attivo può eliminare i propri turni entro 5 giorni
 drop policy if exists "shifts_employee_delete" on public.shifts;
 create policy "shifts_employee_delete" on public.shifts
 for delete using (
   user_id = auth.uid()
   and public.is_active_user()
-  and work_date >= ((now() at time zone 'Europe/Rome')::date - 1)
+  and work_date >= ((now() at time zone 'Europe/Rome')::date - 5)
   and work_date <= ((now() at time zone 'Europe/Rome')::date)
 );
 
