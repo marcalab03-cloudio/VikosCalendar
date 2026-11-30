@@ -180,13 +180,16 @@ function syncEndSelectOptions(slot, preferredEnd = null) {
     return h > 0 && h <= maxHours;
   });
 
-  endEl.innerHTML = validEnds.map((t) => `<option value="${t}">${t}</option>`).join('');
+  const optsHtml = [
+    `<option value="${startVal}">${startVal} (scegli fine)</option>`,
+    ...validEnds.map((t) => `<option value="${t}">${t}</option>`)
+  ];
+  endEl.innerHTML = optsHtml.join('');
+
   if (prevEnd && validEnds.includes(prevEnd)) {
     endEl.value = prevEnd;
-  } else if (validEnds.length > 0) {
-    // Default sensato (~3.5h per pranzo, ~4.5h per cena, altrimenti l'ultimo valido)
-    const targetIdx = Math.min(validEnds.length - 1, slot === 'lunch' ? 13 : 17);
-    endEl.value = validEnds[targetIdx];
+  } else {
+    endEl.value = startVal;
   }
 }
 
@@ -1412,14 +1415,14 @@ function openShiftModal(target) {
   $('lunch-start').value = (s && s.lunch_start)
     ? TU.formatTimeShort(s.lunch_start)
     : TU.formatTimeShort(hint?.lunch_start || '10:00');
-  syncEndSelectOptions('lunch', (s && s.lunch_end) ? TU.formatTimeShort(s.lunch_end) : '15:00');
+  syncEndSelectOptions('lunch', (s && s.lunch_end) ? TU.formatTimeShort(s.lunch_end) : null);
 
   $('chk-dinner').checked = hasDinner;
   $('dinner-times').classList.toggle('hidden', !hasDinner);
   $('dinner-start').value = (s && s.dinner_start)
     ? TU.formatTimeShort(s.dinner_start)
     : TU.formatTimeShort(hint?.dinner_start || '18:30');
-  syncEndSelectOptions('dinner', (s && s.dinner_end) ? TU.formatTimeShort(s.dinner_end) : '23:30');
+  syncEndSelectOptions('dinner', (s && s.dinner_end) ? TU.formatTimeShort(s.dinner_end) : null);
 
   $('shift-notes').value = s?.notes || '';
   $('btn-delete-shift').classList.toggle('hidden', !s || Boolean(target.isTemplateOnly));
@@ -1668,13 +1671,13 @@ function bindEvents() {
       $('chk-lunch').classList.remove('hidden');
       $('chk-lunch').checked = true;
       $('lunch-times').classList.remove('hidden');
-      syncEndSelectOptions('lunch', '15:00');
+      syncEndSelectOptions('lunch', null);
     } else if (slot === 'dinner') {
       $('dinner-block').classList.remove('hidden');
       $('chk-dinner').classList.remove('hidden');
       $('chk-dinner').checked = true;
       $('dinner-times').classList.remove('hidden');
-      syncEndSelectOptions('dinner', '23:30');
+      syncEndSelectOptions('dinner', null);
     }
     $('btn-add-missing-slot').classList.add('hidden');
     $('shift-extra-banner').classList.remove('hidden');
