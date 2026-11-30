@@ -14,6 +14,7 @@ const state = {
   admYear: new Date().getFullYear(),
   admMonth: new Date().getMonth(),
   admWeekMonday: TU.getMondayOfWeek(new Date()),
+  openSchedDays: new Set(),
   annYear: new Date().getFullYear(),
   admEmployees: [],
   admMonthShifts: [],
@@ -687,7 +688,8 @@ async function renderAdminSchedule() {
     }
 
     const dayCard = document.createElement('div');
-    dayCard.className = `sched-day-card ${iso === todayISO ? 'today' : ''}`;
+    const isOpen = state.openSchedDays.has(iso);
+    dayCard.className = `sched-day-card ${iso === todayISO ? 'today' : ''} ${isOpen ? 'expanded' : ''}`;
 
     const rowsHtml = activeEmps.map((emp) => {
       const sc = schedMap.get(`${emp.id}_${iso}`);
@@ -736,16 +738,24 @@ async function renderAdminSchedule() {
     }).join('');
 
     const dayNotice = noticeMap.get(iso) || '';
+    const noticeBadge = dayNotice ? '<span class="badge badge-warn">📢 Avviso</span>' : '';
     dayCard.innerHTML = `
-      <div class="sched-day-head">
-        <span class="sched-day-title">${formatDayLabel(iso)} ${iso === todayISO ? '<span class="badge badge-open">Oggi</span>' : ''}</span>
-        <span class="muted small-text">☀️ Pranzo: <strong>${lunchCount}</strong> • 🌙 Cena: <strong>${dinnerCount}</strong></span>
+      <div class="sched-day-head" data-toggle-day="${iso}">
+        <span class="sched-day-title">
+          <span class="sched-chevron">${isOpen ? '▾' : '▸'}</span>
+          ${formatDayLabel(iso)}
+          ${iso === todayISO ? '<span class="badge badge-open">Oggi</span>' : ''}
+          ${noticeBadge}
+        </span>
+        <span class="muted small-text">☀️ <strong>${lunchCount}</strong> • 🌙 <strong>${dinnerCount}</strong></span>
       </div>
-      <div class="sched-notice-bar">
-        <input type="text" class="sched-notice-input" data-notice-input="${iso}" value="${escapeHtml(dayNotice)}" placeholder="📢 Avviso per chi lavora questo giorno (opzionale)..." maxlength="160" />
-        <button type="button" class="btn btn-secondary btn-sm" data-save-notice="${iso}">Salva avviso</button>
+      <div class="sched-day-body ${isOpen ? '' : 'hidden'}">
+        <div class="sched-notice-bar">
+          <input type="text" class="sched-notice-input" data-notice-input="${iso}" value="${escapeHtml(dayNotice)}" placeholder="📢 Avviso per chi lavora questo giorno (opzionale)..." maxlength="160" />
+          <button type="button" class="btn btn-secondary btn-sm" data-save-notice="${iso}">Salva avviso</button>
+        </div>
+        <div class="sched-emp-grid">${rowsHtml}</div>
       </div>
-      <div class="sched-emp-grid">${rowsHtml}</div>
     `;
     container.appendChild(dayCard);
   }
@@ -1640,13 +1650,23 @@ function bindEvents() {
     });
   });
 
-  // Admin: Pianificazione settimanale (settimana prec/succ, filtro, copia, toggle Pranzo/Cena)
+  // Admin: Pianificazione settimanale (settimana prec/succ, salti rapidi, filtro, copia, toggle Pranzo/Cena)
   $('adm-prev-week').addEventListener('click', () => {
     state.admWeekMonday.setDate(state.admWeekMonday.getDate() - 7);
     renderAdminSchedule();
   });
   $('adm-next-week').addEventListener('click', () => {
     state.admWeekMonday.setDate(state.admWeekMonday.getDate() + 7);
+    renderAdminSchedule();
+  });
+  $('btn-this-week').addEventListener('click', () => {
+    state.admWeekMonday = TU.getMondayOfWeek(new Date());
+    renderAdminSchedule();
+  });
+  $('btn-next-week-jump').addEventListener('click', () => {
+    const next = TU.getMondayOfWeek(new Date());
+    next.setDate(next.getDate() + 7);
+    state.admWeekMonday = next;
     renderAdminSchedule();
   });
   $('sched-dept-filter').addEventListener('change', renderAdminSchedule);
@@ -1666,6 +1686,15 @@ function bindEvents() {
   });
 
   $('adm-week-days').addEventListener('click', async (e) => {
+    const toggleHead = e.target.closest('[data-toggle-day]');
+    if (toggleHead) {
+      const iso = toggleHead.getAttribute('data-toggle-day');
+      if (state.openSchedDays.has(iso)) state.openSchedDays.delete(iso);
+      else state.openSchedDays.add(iso);
+      await renderAdminSchedule();
+      return;
+    }
+
     const saveNoticeBtn = e.target.closest('button[data-save-notice]');
     if (saveNoticeBtn) {
       const workDate = saveNoticeBtn.getAttribute('data-save-notice');

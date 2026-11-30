@@ -236,7 +236,13 @@
       <section id="admin-schedule-tab" class="hidden">
         <div class="month-bar">
           <button id="adm-prev-week" class="btn btn-icon" aria-label="Settimana precedente">◀</button>
-          <h2 id="adm-week-label" class="month-label">Settimana</h2>
+          <div style="text-align:center;">
+            <h2 id="adm-week-label" class="month-label">Settimana</h2>
+            <div class="btn-row" style="justify-content:center;margin-top:6px;">
+              <button type="button" id="btn-this-week" class="btn btn-secondary btn-xs">Questa sett.</button>
+              <button type="button" id="btn-next-week-jump" class="btn btn-primary btn-xs">Prossima sett. ⏭️</button>
+            </div>
+          </div>
           <button id="adm-next-week" class="btn btn-icon" aria-label="Settimana successiva">▶</button>
         </div>
 
@@ -244,7 +250,7 @@
           <div class="card-header">
             <div>
               <h3>Foglio turni della settimana</h3>
-              <span class="muted small-text">Tocca ☀️ Pranzo o 🌙 Cena accanto a ogni dipendente per assegnarlo</span>
+              <span class="muted small-text">Tocca un giorno per espanderlo e assegnare turni e avvisi</span>
             </div>
             <div class="btn-row">
               <select id="sched-dept-filter" class="select-sm">
