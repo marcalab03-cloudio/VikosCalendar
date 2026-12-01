@@ -1551,35 +1551,21 @@ async function renderEmployeeAnnual() {
     </div>
   `;
 
-  // Barre Pranzi vs Cene + Incassato vs In attesa
-  const slotTot = lunchCount + dinnerCount;
-  const lunchPct = slotTot > 0 ? Math.round((lunchCount / slotTot) * 100) : 0;
-  const dinnerPct = slotTot > 0 ? 100 - lunchPct : 0;
+  // Barra Già incassato vs In attesa
   const payTot = paidEuro + unpaidEuro;
   const paidPct = payTot > 0 ? Math.round((paidEuro / payTot) * 100) : 0;
   const unpaidPct = payTot > 0 ? 100 - paidPct : 0;
 
   $('emp-ann-splits').innerHTML = `
-    <div class="ann-split-box">
-      <div class="ann-split-title">☀️ Pranzi vs 🌙 Cene</div>
-      <div class="ann-split-bar">
-        <div class="ann-split-seg seg-lunch" style="width:${lunchPct}%;"></div>
-        <div class="ann-split-seg seg-dinner" style="width:${dinnerPct}%;"></div>
-      </div>
-      <div class="ann-split-legend">
-        <span>☀️ Pranzi: <strong>${lunchCount}</strong> (${lunchPct}%)</span>
-        <span>🌙 Cene: <strong>${dinnerCount}</strong> (${dinnerPct}%)</span>
-      </div>
-    </div>
-    <div class="ann-split-box">
+    <div class="ann-split-box" style="grid-column:1 / -1;">
       <div class="ann-split-title">💰 Già incassato vs ⏳ In attesa</div>
       <div class="ann-split-bar">
         <div class="ann-split-seg seg-paid" style="width:${paidPct}%;"></div>
         <div class="ann-split-seg seg-unpaid" style="width:${unpaidPct}%;"></div>
       </div>
       <div class="ann-split-legend">
-        <span>✅ Pagato: <strong>${TU.formatEur(paidEuro)}</strong></span>
-        <span>⏳ In attesa: <strong>${TU.formatEur(unpaidEuro)}</strong></span>
+        <span>✅ Pagato: <strong>${TU.formatEur(paidEuro)}</strong> (${paidPct}%)</span>
+        <span>⏳ In attesa: <strong>${TU.formatEur(unpaidEuro)}</strong> (${unpaidPct}%)</span>
       </div>
     </div>
   `;
@@ -2631,15 +2617,11 @@ async function renderAdminAnnual() {
     await renderAdminSummary();
   });
 
-  // 2. Analisi costi e squadra (4 box con barre percentuali)
+  // 2. Analisi costi e squadra (3 box puliti: Reparti, Pagamenti, Straordinari)
   const deptTot = cucinaEuro + salaEuro + altroEuro;
   const cucPct = deptTot > 0 ? Math.round((cucinaEuro / deptTot) * 100) : 0;
   const salPct = deptTot > 0 ? Math.round((salaEuro / deptTot) * 100) : 0;
   const altPct = deptTot > 0 ? Math.max(0, 100 - cucPct - salPct) : 0;
-
-  const slotH = lunchHours + dinnerHours;
-  const lunPct = slotH > 0 ? Math.round((lunchHours / slotH) * 100) : 0;
-  const dinPct = slotH > 0 ? 100 - lunPct : 0;
 
   const payTot = yearPaidEuro + yearUnpaidEuro;
   const paidPct = payTot > 0 ? Math.round((yearPaidEuro / payTot) * 100) : 0;
@@ -2675,19 +2657,7 @@ async function renderAdminAnnual() {
       </div>
     </div>
 
-    <div class="ann-split-box">
-      <div class="ann-split-title">☀️ Ore Pranzo vs 🌙 Ore Cena</div>
-      <div class="ann-split-bar">
-        <div class="ann-split-seg seg-lunch" style="width:${lunPct}%;"></div>
-        <div class="ann-split-seg seg-dinner" style="width:${dinPct}%;"></div>
-      </div>
-      <div class="ann-split-legend">
-        <span>☀️ Pranzo: <strong>${lunchHours.toFixed(1)} h</strong> (${lunPct}%)</span>
-        <span>🌙 Cena: <strong>${dinnerHours.toFixed(1)} h</strong> (${dinPct}%)</span>
-      </div>
-    </div>
-
-    <div class="ann-split-box">
+    <div class="ann-split-box" style="grid-column:1 / -1;">
       <div class="ann-split-title">⚡ Turni Straordinari vs Regolari</div>
       <div class="ann-split-bar">
         <div class="ann-split-seg seg-regular" style="width:${regPct}%;"></div>
