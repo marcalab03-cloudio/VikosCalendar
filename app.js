@@ -66,11 +66,8 @@ async function withLoading(btn, loadingText, fn) {
   }
 }
 
-function downloadCSV(filename, rows) {
-  const csv = '\uFEFF' + rows.map((r) =>
-    r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(';')
-  ).join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+function downloadTextFile(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -79,6 +76,17 @@ function downloadCSV(filename, rows) {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+function downloadCSV(filename, rows) {
+  const csv = '\uFEFF' + rows.map((r) =>
+    r.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(';')
+  ).join('\r\n');
+  downloadTextFile(filename, csv, 'text/csv;charset=utf-8;');
+}
+
+function downloadTXT(filename, text) {
+  downloadTextFile(filename, '\uFEFF' + text.replace(/\r?\n/g, '\r\n'), 'text/plain;charset=utf-8;');
 }
 
 function updateOnlineStatus() {
@@ -2813,17 +2821,87 @@ function bindEvents() {
     }
   });
 
+  // Admin: Scarica Resoconto leggibile (.txt) singolo dipendente
+  $('btn-export-emp-txt').addEventListener('click', () => {
+    const emp = state.detailEmp;
+    if (!emp) return;
+    const ym = TU.yearMonthKey(state.admYear, state.admMonth);
+    const monthTitle = formatMonthTitle(state.admYear, state.admMonth);
+    const adv = Number($('pay-advance').value || 0);
+    const bon = Number($('pay-bonus').value || 0);
+    const isPaid = $('pay-is-paid').checked;
+    const payNotes = $('pay-notes').value.trim();
+
+    const lines = [
+      '============================================================',
+      'VIKOS TURNI - RESOCONTO TURNI DIPENDENTE',
+      `Dipendente : ${emp.full_name} (${(emp.department || '').toUpperCase()})`,
+      `Mese       : ${monthTitle}`,
+      '============================================================',
+      ''
+    ];
+
+    let approvedDays = 0;
+    let totalHours = 0;
+    let totalEuro = 0;
+
+    if (state.detailShifts.length === 0) {
+      lines.push('Nessun turno registrato in questo mese.');
+    } else {
+      for (const s of state.detailShifts) {
+        const h = Number(s.total_hours || 0);
+        const r = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+        const approved = isShiftApproved(s);
+        if (approved) {
+          approvedDays += 1;
+          totalHours += h;
+          totalEuro += h * r;
+        }
+        const slots = [];
+        if (s.lunch_start && s.lunch_end) slots.push(`Pranzo ${TU.formatTimeShort(s.lunch_start)}-${TU.formatTimeShort(s.lunch_end)}`);
+        if (s.dinner_start && s.dinner_end) slots.push(`Cena ${TU.formatTimeShort(s.dinner_start)}-${TU.formatTimeShort(s.dinner_end)}`);
+        const statusTag = s.status === 'pending_approval'
+          ? ' [IN ATTESA DI APPROVAZIONE]'
+          : s.status === 'rejected'
+            ? ' [RIFIUTATO]'
+            : '';
+        const eurStr = approved ? TU.formatEur(h * r) : 'Non contato';
+        lines.push(`- ${formatDayLabel(s.work_date)} : ${slots.join(' | ') || 'Orario non indicato'}`);
+        lines.push(`    Ore: ${h.toFixed(2).replace('.', ',')} h  |  Importo: ${eurStr}${statusTag}`);
+        if (s.notes) lines.push(`    Note: ${s.notes}`);
+      }
+    }
+
+    const net = Math.max(0, totalEuro + bon - adv);
+    lines.push('');
+    lines.push('------------------------------------------------------------');
+    lines.push('RIEPILOGO MESE');
+    lines.push(`Giorni approvati : ${approvedDays}`);
+    lines.push(`Ore totali       : ${totalHours.toFixed(2).replace('.', ',')} h`);
+    lines.push(`Compenso ore     : ${TU.formatEur(totalEuro)}`);
+    if (bon > 0) lines.push(`Mance            : + ${TU.formatEur(bon)}`);
+    if (adv > 0) lines.push(`Acconto          : - ${TU.formatEur(adv)}`);
+    lines.push(`NETTO DA PAGARE  : ${TU.formatEur(net)} (${isPaid ? 'PAGATO' : 'DA PAGARE'})`);
+    if (payNotes) lines.push(`Note pagamento   : ${payNotes}`);
+    lines.push('============================================================');
+
+    downloadTXT(`resoconto_${emp.full_name.replace(/\s+/g, '_')}_${ym}.txt`, lines.join('\n'));
+    showToast('Resoconto (.txt) dipendente scaricato!');
+  });
+
   // Admin: Scarica CSV singolo dipendente
   $('btn-export-emp-csv').addEventListener('click', () => {
     const emp = state.detailEmp;
     if (!emp) return;
     const ym = TU.yearMonthKey(state.admYear, state.admMonth);
     const rows = [
-      ['Dipendente', 'Data', 'Inizio Pranzo', 'Fine Pranzo', 'Inizio Cena', 'Fine Cena', 'Ore Totali', 'Paga Oraria (€)', 'Importo (€)', 'Note']
+      ['Dipendente', 'Data', 'Inizio Pranzo', 'Fine Pranzo', 'Inizio Cena', 'Fine Cena', 'Ore Totali', 'Paga Oraria (€)', 'Importo (€)', 'Stato', 'Note']
     ];
     for (const s of state.detailShifts) {
       const h = Number(s.total_hours || 0);
       const r = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+      const approved = isShiftApproved(s);
+      const stato = s.status === 'pending_approval' ? 'IN ATTESA' : s.status === 'rejected' ? 'RIFIUTATO' : 'APPROVATO';
       rows.push([
         emp.full_name,
         s.work_date,
@@ -2833,12 +2911,95 @@ function bindEvents() {
         TU.formatTimeShort(s.dinner_end),
         h.toFixed(2).replace('.', ','),
         r.toFixed(2).replace('.', ','),
-        (h * r).toFixed(2).replace('.', ','),
+        (approved ? h * r : 0).toFixed(2).replace('.', ','),
+        stato,
         s.notes || ''
       ]);
     }
     downloadCSV(`turni_${emp.full_name.replace(/\s+/g, '_')}_${ym}.csv`, rows);
-    showToast('CSV dipendente scaricato!');
+    showToast('Foglio Excel (.csv) dipendente scaricato!');
+  });
+
+  // Admin: Scarica Resoconto leggibile (.txt) intero mese (tutta la squadra)
+  $('btn-export-month-txt').addEventListener('click', () => {
+    const ym = TU.yearMonthKey(state.admYear, state.admMonth);
+    const monthTitle = formatMonthTitle(state.admYear, state.admMonth);
+    const shiftsByUser = new Map();
+    for (const s of state.admMonthShifts) {
+      if (!isShiftApproved(s)) continue;
+      if (!shiftsByUser.has(s.user_id)) shiftsByUser.set(s.user_id, []);
+      shiftsByUser.get(s.user_id).push(s);
+    }
+    const payByUser = new Map(state.admMonthPayments.map((p) => [p.user_id, p]));
+
+    const lines = [
+      '============================================================',
+      'VIKOS TURNI - RESOCONTO MENSILE SQUADRA',
+      `Mese: ${monthTitle}`,
+      '============================================================',
+      ''
+    ];
+
+    let grandHours = 0;
+    let grandLordo = 0;
+    let grandMance = 0;
+    let grandAcconti = 0;
+    let grandNetto = 0;
+    let idx = 0;
+
+    for (const emp of state.admEmployees) {
+      const empShifts = shiftsByUser.get(emp.id) || [];
+      if (!emp.is_active && empShifts.length === 0) continue;
+      idx += 1;
+
+      let hTot = 0;
+      let eurTot = 0;
+      for (const s of empShifts) {
+        const h = Number(s.total_hours || 0);
+        const r = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+        hTot += h;
+        eurTot += h * r;
+      }
+      const pay = payByUser.get(emp.id);
+      const bon = Number(pay?.bonus_eur || 0);
+      const adv = Number(pay?.advance_eur || 0);
+      const net = Math.max(0, eurTot + bon - adv);
+      const stato = pay?.is_paid ? 'PAGATO' : 'DA PAGARE';
+
+      grandHours += hTot;
+      grandLordo += eurTot;
+      grandMance += bon;
+      grandAcconti += adv;
+      grandNetto += net;
+
+      lines.push(`${idx}) ${emp.full_name.toUpperCase()} (${(emp.department || '').toUpperCase()}) — ${stato}`);
+      lines.push(`   Giorni lavorati : ${empShifts.length}`);
+      lines.push(`   Ore totali      : ${hTot.toFixed(2).replace('.', ',')} h`);
+      lines.push(`   Compenso ore    : ${TU.formatEur(eurTot)}`);
+      if (bon > 0) lines.push(`   Mance           : + ${TU.formatEur(bon)}`);
+      if (adv > 0) lines.push(`   Acconto         : - ${TU.formatEur(adv)}`);
+      lines.push('   ----------------------------------------');
+      lines.push(`   NETTO DA PAGARE : ${TU.formatEur(net)}`);
+      if (pay?.payment_notes) lines.push(`   Note            : ${pay.payment_notes}`);
+      lines.push('');
+    }
+
+    if (idx === 0) {
+      lines.push('Nessun dipendente con turni approvati in questo mese.');
+      lines.push('');
+    }
+
+    lines.push('============================================================');
+    lines.push(`TOTALE SQUADRA (${monthTitle})`);
+    lines.push(`Ore totali squadra  : ${grandHours.toFixed(2).replace('.', ',')} h`);
+    lines.push(`Totale compenso ore : ${TU.formatEur(grandLordo)}`);
+    if (grandMance > 0) lines.push(`Totale mance        : + ${TU.formatEur(grandMance)}`);
+    if (grandAcconti > 0) lines.push(`Totale acconti      : - ${TU.formatEur(grandAcconti)}`);
+    lines.push(`TOTALE NETTO DOVUTO : ${TU.formatEur(grandNetto)}`);
+    lines.push('============================================================');
+
+    downloadTXT(`resoconto_squadra_${ym}.txt`, lines.join('\n'));
+    showToast('Resoconto mensile (.txt) scaricato!');
   });
 
   // Admin: Scarica CSV intero mese (tutta la squadra)
@@ -2846,6 +3007,7 @@ function bindEvents() {
     const ym = TU.yearMonthKey(state.admYear, state.admMonth);
     const shiftsByUser = new Map();
     for (const s of state.admMonthShifts) {
+      if (!isShiftApproved(s)) continue;
       if (!shiftsByUser.has(s.user_id)) shiftsByUser.set(s.user_id, []);
       shiftsByUser.get(s.user_id).push(s);
     }
@@ -2882,7 +3044,7 @@ function bindEvents() {
       ]);
     }
     downloadCSV(`riepilogo_squadra_${ym}.csv`, rows);
-    showToast('CSV mensile squadra scaricato!');
+    showToast('Foglio Excel (.csv) mensile scaricato!');
   });
 
   // Admin: crea codice invito
