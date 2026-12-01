@@ -2663,8 +2663,9 @@ function bindEvents() {
     renderEmployeeAnnual();
   });
 
-  $('nav-emp-schedule').addEventListener('click', async () => {
-    switchEmployeeTab('schedule');
+  // Super: apre il foglio turni montandolo dentro la vista dipendente (usato sia al click che allo swipe)
+  async function openSuperScheduleTab(swipeDir = 0) {
+    switchEmployeeTab('schedule', swipeDir);
     const mount = $('super-schedule-mount');
     const schedTabEl = $('admin-schedule-tab');
     if (schedTabEl.parentElement !== mount) {
@@ -2673,7 +2674,9 @@ function bindEvents() {
     mount.classList.add('stack-lg');
     schedTabEl.classList.remove('hidden');
     await Promise.all([renderPendingAlerts(), renderAdminSchedule()]);
-  });
+  }
+
+  $('nav-emp-schedule').addEventListener('click', () => openSuperScheduleTab(0));
 
   // Dipendente: settimana prec/succ + mese prec/succ + turno straordinario
   $('emp-prev-week').addEventListener('click', () => {
@@ -3661,8 +3664,9 @@ function bindEvents() {
       return false;
     }
 
-    $('app-view').addEventListener('touchstart', (e) => {
+    document.addEventListener('touchstart', (e) => {
       if (!state.user || e.touches.length !== 1) return;
+      if ($('app-view').classList.contains('hidden')) return;
       if (!$('app-drawer').classList.contains('hidden')) return;
       if (document.querySelector('.modal:not(.hidden)')) return;
       if (isInsideHorizontalScrollable(e.target)) return;
@@ -3671,7 +3675,7 @@ function bindEvents() {
       activeSwipe = true;
     }, { passive: true });
 
-    $('app-view').addEventListener('touchend', async (e) => {
+    document.addEventListener('touchend', async (e) => {
       if (!activeSwipe || !state.user) return;
       activeSwipe = false;
       const t = e.changedTouches[0];
@@ -3699,10 +3703,13 @@ function bindEvents() {
         const nextIdx = idx + delta;
         if (nextIdx < 0 || nextIdx >= tabs.length) return;
         const nextTab = tabs[nextIdx];
-        switchEmployeeTab(nextTab, delta);
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        if (nextTab === 'annual') await renderEmployeeAnnual();
-        else if (nextTab === 'schedule') await renderAdminSchedule();
+        if (nextTab === 'schedule') {
+          await openSuperScheduleTab(delta);
+        } else {
+          switchEmployeeTab(nextTab, delta);
+          if (nextTab === 'annual') await renderEmployeeAnnual();
+        }
       }
     }, { passive: true });
   })();

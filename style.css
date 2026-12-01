@@ -45,6 +45,7 @@ body {
 #auth-view, #app-view {
   position: relative;
   z-index: 1;
+  min-height: 100vh;
 }
 
 /* Colonne greche decorative ai lati dello schermo su PC / schermi larghi */
@@ -2271,91 +2272,246 @@ body {
 }
 
 /* ========================================================================= */
-/* TEMA SCURO (DARK MODE — Antracite + Amaranto Profondo)                    */
+/* TEMA SCURO (DARK MODE — Antracite Caldo + Amaranto Profondo, Zero Glare)  */
 /* ========================================================================= */
 html.dark-theme {
-  --bg: #141013;
-  --surface: #1f191d;
-  --border: #3a2c33;
-  --text: #f5edf0;
-  --muted: #b7a3ac;
-  --primary: #b83354;
-  --primary-hover: #d14568;
-  --accent: #d14568;
-  --primary-soft: #2a1d23;
-  --primary-soft-border: #523240;
+  --bg: #120f12;
+  --surface: #1d181c;
+  --surface-2: #261f25;
+  --border: #3a2d35;
+  --text: #f3ecee;
+  --muted: #b8a3ad;
+  --primary: #c93b5e;
+  --primary-hover: #df5274;
+  --accent: #df5274;
+  --primary-soft: #2a1d24;
+  --primary-soft-border: #553242;
   --success: #4ade80;
-  --success-bg: #132f20;
+  --success-bg: #132d20;
   --warn: #fbbf24;
   --warn-bg: #332510;
   --danger: #f87171;
-  --danger-bg: #36171a;
-  --shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  --danger-bg: #38171c;
+  --shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
 }
 
 html.dark-theme body {
   background-color: var(--bg);
   background-image:
-    radial-gradient(circle at 12% 18%, rgba(184, 51, 84, 0.14) 0%, transparent 42%),
-    radial-gradient(circle at 88% 82%, rgba(184, 51, 84, 0.14) 0%, transparent 45%);
+    radial-gradient(circle at 12% 18%, rgba(201, 59, 94, 0.12) 0%, transparent 42%),
+    radial-gradient(circle at 88% 82%, rgba(201, 59, 94, 0.12) 0%, transparent 45%);
 }
 
 html.dark-theme body::before,
 html.dark-theme body::after {
-  opacity: 0.18;
-  filter: brightness(1.8);
+  opacity: 0.16;
+  filter: brightness(1.7);
 }
 
+/* Form, input, select, bottoni neutri */
 html.dark-theme input,
 html.dark-theme select,
-html.dark-theme textarea {
-  background: #171216;
+html.dark-theme textarea,
+html.dark-theme .field input,
+html.dark-theme .field select,
+html.dark-theme .select-sm,
+html.dark-theme .input-sm,
+html.dark-theme .sched-time-select,
+html.dark-theme .sched-notice-input {
+  background: #161115;
   color: var(--text);
   border-color: var(--border);
 }
 
 html.dark-theme .btn-secondary,
-html.dark-theme .btn-icon {
-  background: #2b2227;
+html.dark-theme .btn-icon,
+html.dark-theme .btn-close,
+html.dark-theme .sched-toggle {
+  background: var(--surface-2);
   color: var(--text);
   border-color: var(--border);
 }
 
 html.dark-theme .btn-secondary:hover,
-html.dark-theme .btn-icon:hover {
-  background: #382b32;
+html.dark-theme .btn-icon:hover,
+html.dark-theme .btn-close:hover {
+  background: #352a32;
 }
 
-html.dark-theme .today-overview-card {
-  background: linear-gradient(180deg, #241c21 0%, #1d171b 100%);
+html.dark-theme .btn-danger {
+  background: #441b22;
+  color: #fecaca;
 }
 
-html.dark-theme .today-slot-col,
-html.dark-theme .adm-day-body,
+html.dark-theme .btn-danger:hover {
+  background: #5c222c;
+}
+
+/* Superfici e card precedentemente bianche / chiare */
+html.dark-theme .card,
+html.dark-theme .month-bar,
+html.dark-theme .kpi-card,
+html.dark-theme .modal-box,
+html.dark-theme .auth-card,
+html.dark-theme .day-row,
+html.dark-theme .summary-row,
+html.dark-theme .annual-month-card,
+html.dark-theme .sched-day-card,
 html.dark-theme .adm-day-group,
 html.dark-theme .adm-day-summary,
-html.dark-theme .detail-toolbar,
-html.dark-theme .emp-week-cell,
+html.dark-theme .adm-day-body,
+html.dark-theme .admin-nav,
 html.dark-theme .sched-table,
-html.dark-theme .sched-table th,
 html.dark-theme .sched-table td {
   background: var(--surface);
   border-color: var(--border);
   color: var(--text);
 }
 
+/* Superfici annidate di secondo livello */
+html.dark-theme .payment-panel,
+html.dark-theme .shift-block,
+html.dark-theme .detail-toolbar,
+html.dark-theme .emp-week-cell,
+html.dark-theme .sched-publish-bar,
+html.dark-theme .sched-table th,
+html.dark-theme .sched-day-head,
+html.dark-theme .sched-emp-row,
+html.dark-theme .sched-stat-chip,
+html.dark-theme .annual-emp-chip,
+html.dark-theme .today-slot-col,
+html.dark-theme .pending-item,
+html.dark-theme .invite-code-pill,
+html.dark-theme .day-row.locked,
+html.dark-theme .annual-month-card.empty-month {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+html.dark-theme .day-row.editable:hover,
+html.dark-theme .summary-row:hover,
+html.dark-theme .annual-month-card:hover,
+html.dark-theme .sched-table tr.sched-row:hover,
+html.dark-theme .sched-day-head:hover,
+html.dark-theme .adm-day-emp-row:hover {
+  background: #30262e;
+}
+
 html.dark-theme .adm-day-emp-row {
   border-top-color: var(--border);
 }
 
-html.dark-theme .adm-day-emp-row:hover {
-  background: #2b2127;
+html.dark-theme .today-overview-card {
+  background: linear-gradient(180deg, #241c22 0%, #1c161b 100%);
+}
+
+html.dark-theme .greek-meander-strip {
+  background-color: var(--surface);
+}
+
+/* Hero Card (tasto principale morbido, non bianco accecante!) */
+html.dark-theme .today-hero {
+  background-color: #5b1426;
+}
+
+html.dark-theme .btn-hero-primary {
+  background: #341b23;
+  color: #fde8ee;
+  border: 1px solid rgba(255, 220, 230, 0.38);
+}
+
+html.dark-theme .btn-hero-primary:hover {
+  background: #46232e;
+}
+
+html.dark-theme .btn-hero-secondary.has-notice {
+  background: #422f12;
+  color: #fde68a;
+  border-color: #d97706;
+}
+
+html.dark-theme .btn-hero-unavail.is-marked {
+  background: #4a1c22;
+  color: #fecaca;
+  border-color: #dc2626;
+}
+
+/* Badge e Pillole leggibili in Dark Mode */
+html.dark-theme .badge-open,
+html.dark-theme .slot-dinner,
+html.dark-theme .sched-pill-dinner,
+html.dark-theme .sched-toggle.active-dinner {
+  background: #3e1b28;
+  color: #fda4af;
+  border-color: #7c2d48;
+}
+
+html.dark-theme .badge-sala,
+html.dark-theme .badge-warn,
+html.dark-theme .badge-pending,
+html.dark-theme .badge-super,
+html.dark-theme .slot-lunch,
+html.dark-theme .slot-notice,
+html.dark-theme .sched-pill-lunch,
+html.dark-theme .sched-toggle.active-lunch,
+html.dark-theme .sched-stat-chip.warn-zero-off {
+  background: #3a2a12;
+  color: #fcd34d;
+  border-color: #a16207;
+}
+
+html.dark-theme .badge-cucina,
+html.dark-theme .slot-unavail {
+  background: #3f1920;
+  color: #fca5a5;
+  border-color: #991b1b;
+}
+
+html.dark-theme .badge-altro,
+html.dark-theme .badge-lock,
+html.dark-theme .badge-unpaid,
+html.dark-theme .badge-archived {
+  background: #2e2930;
+  color: #d1c5cc;
+  border-color: #4a3f4a;
+}
+
+html.dark-theme .badge-paid,
+html.dark-theme .sched-publish-bar.is-published,
+html.dark-theme .emp-payment-banner,
+html.dark-theme .new-shifts-banner,
+html.dark-theme .invite-result {
+  background: #132d20;
+  color: #86efac;
+  border-color: #166534;
+}
+
+/* Banner avvisi & alert */
+html.dark-theme .pending-alert-card,
+html.dark-theme .missing-shifts-banner,
+html.dark-theme .sched-publish-bar.has-draft,
+html.dark-theme .sched-notice-bar,
+html.dark-theme .week-notice-item,
+html.dark-theme .emp-payment-banner.pending,
+html.dark-theme .install-warn-box {
+  background: #332510;
+  border-color: #b45309;
+  color: #fde68a;
+}
+
+html.dark-theme .pending-alert-header {
+  color: #fcd34d;
 }
 
 html.dark-theme .emp-week-cell.needs-hours {
   background: #2f2311;
   border-color: #b45309;
 }
+
+html.dark-theme .week-cell-badge-warn { color: #fbbf24; }
+html.dark-theme .week-cell-badge-ok { color: #4ade80; }
+html.dark-theme .week-cell-badge-swap { color: #93c5fd; }
 
 html.dark-theme .week-unavails-box {
   background: #31171a;
@@ -2372,25 +2528,21 @@ html.dark-theme .week-unavail-pill {
 html.dark-theme .swap-banner {
   background: #162238;
   border-color: #2563eb;
+  color: #dbeafe;
 }
 
 html.dark-theme .swap-banner-header {
   color: #93c5fd;
 }
 
-html.dark-theme .install-warn-box {
-  background: #332510;
-  border-color: #b45309;
-  color: #fde68a;
+html.dark-theme .slot-off,
+html.dark-theme .sched-empty {
+  color: #8c7a84;
 }
 
-html.dark-theme .greek-meander-strip {
-  background-color: var(--surface);
-}
-
-html.dark-theme .admin-nav {
-  background: var(--surface);
-  border-color: var(--border);
+html.dark-theme .install-svg {
+  filter: brightness(0.92) contrast(1.04);
+  border-radius: 10px;
 }
 
 @media (max-width: 520px) {
