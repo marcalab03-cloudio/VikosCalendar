@@ -7,8 +7,8 @@ window.APP_CONFIG = {
   APP_NAME: "Vikos Turni",
   APP_VERSION: "1.0.0",
   // Numero WhatsApp dello sviluppatore per il tasto "Segnala un problema"
-  // Formato internazionale senza "+" né spazi, es: "393331234567"
-  SUPPORT_WHATSAPP: "",
+  // (leggermente offuscato in base64 per evitare bot scraper su GitHub)
+  SUPPORT_WHATSAPP: atob("MzkzMjcxMDQ3NDIw"),
   SUPABASE_URL: "",
   SUPABASE_ANON_KEY: "",
 };
