@@ -152,8 +152,11 @@
           </div>
         </div>
         <div class="topbar-right">
-          <button id="btn-open-profile" type="button" class="btn btn-ghost" title="Profilo, password e testo grande">👤 Profilo</button>
-          <button id="btn-logout" type="button" class="btn btn-ghost">Esci</button>
+          <button id="btn-open-menu" type="button" class="btn-hamburger" aria-label="Apri menu profilo e impostazioni" title="Menu, Profilo e Impostazioni">
+            <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+              <path d="M4 6.5 H20 M4 12 H20 M4 17.5 H20" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            </svg>
+          </button>
         </div>
       </header>
     </div>
@@ -901,6 +904,54 @@
         </div>
       </form>
     </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MENU LATERALE (HAMBURGER DRAWER DA DESTRA)                             -->
+  <!-- ====================================================================== -->
+  <div id="app-drawer" class="app-drawer hidden" role="dialog" aria-modal="true" aria-label="Menu">
+    <div id="drawer-backdrop" class="drawer-backdrop"></div>
+    <aside class="drawer-panel">
+      <div class="drawer-header">
+        <div class="drawer-user">
+          <div id="drawer-avatar" class="prof-avatar drawer-avatar">VT</div>
+          <div style="min-width:0;">
+            <div id="drawer-name" class="drawer-name">Utente</div>
+            <div id="drawer-role" class="drawer-role">Ruolo</div>
+          </div>
+        </div>
+        <button type="button" id="btn-close-drawer" class="drawer-close" aria-label="Chiudi menu">&times;</button>
+      </div>
+
+      <nav class="drawer-nav">
+        <button type="button" class="drawer-item" data-drawer-prof="account">
+          <span class="drawer-item-icon">👤</span>
+          <span><strong>Il mio account</strong><small>Dati, reparto e paga oraria</small></span>
+        </button>
+        <button type="button" class="drawer-item" data-drawer-prof="settings">
+          <span class="drawer-item-icon">🎨</span>
+          <span><strong>Impostazioni</strong><small>Tema scuro, testo grande A+</small></span>
+        </button>
+        <button type="button" class="drawer-item" data-drawer-prof="security">
+          <span class="drawer-item-icon">🔒</span>
+          <span><strong>Sicurezza</strong><small>Cambia password e dispositivi</small></span>
+        </button>
+        <button type="button" class="drawer-item" data-drawer-prof="app">
+          <span class="drawer-item-icon">📲</span>
+          <span><strong>App & Installazione</strong><small>Guida telefono e aggiornamenti</small></span>
+        </button>
+        <div class="drawer-divider"></div>
+        <button type="button" id="btn-drawer-support" class="drawer-item">
+          <span class="drawer-item-icon">🆘</span>
+          <span><strong>Segnala un problema</strong><small>Scrivi subito su WhatsApp</small></span>
+        </button>
+      </nav>
+
+      <div class="drawer-footer">
+        <button type="button" id="btn-logout" class="btn btn-danger btn-full">🚪 Esci (Logout)</button>
+        <div class="drawer-version muted small-text">Vikos Turni <span class="app-version-label">v1.0.0</span></div>
+      </div>
+    </aside>
   </div>
 
   <!-- ====================================================================== -->

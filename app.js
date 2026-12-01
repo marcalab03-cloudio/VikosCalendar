@@ -36,7 +36,9 @@ const state = {
   swReg: null,
   deferredInstallPrompt: null,
   swapTargetCtx: null,
-  swapColleagues: []
+  swapColleagues: [],
+  activeAdminTab: 'summary',
+  activeEmpTab: 'mine'
 };
 
 // --- Utilità DOM ---
@@ -1101,14 +1103,28 @@ async function renderEmployeeMonth() {
   }
 }
 
-function switchEmployeeTab(tabName) {
+function animateTabPanel(el, swipeDir) {
+  if (!el || !swipeDir) return;
+  el.classList.remove('tab-anim-next', 'tab-anim-prev');
+  void el.offsetWidth;
+  el.classList.add(swipeDir > 0 ? 'tab-anim-next' : 'tab-anim-prev');
+}
+
+function switchEmployeeTab(tabName, swipeDir = 0) {
+  state.activeEmpTab = tabName;
   $('nav-emp-mine').classList.toggle('active', tabName === 'mine');
   $('nav-emp-annual').classList.toggle('active', tabName === 'annual');
   $('nav-emp-schedule').classList.toggle('active', tabName === 'schedule');
 
-  $('emp-personal-section').classList.toggle('hidden', tabName !== 'mine');
-  $('emp-annual-section').classList.toggle('hidden', tabName !== 'annual');
-  $('super-schedule-mount').classList.toggle('hidden', tabName !== 'schedule');
+  const pMine = $('emp-personal-section');
+  const pAnn = $('emp-annual-section');
+  const pSched = $('super-schedule-mount');
+  pMine.classList.toggle('hidden', tabName !== 'mine');
+  pAnn.classList.toggle('hidden', tabName !== 'annual');
+  pSched.classList.toggle('hidden', tabName !== 'schedule');
+
+  const activeEl = tabName === 'mine' ? pMine : tabName === 'annual' ? pAnn : pSched;
+  animateTabPanel(activeEl, swipeDir);
 }
 
 async function renderEmployeeAnnual() {
@@ -2177,16 +2193,24 @@ async function renderAdminAnnual() {
   }
 }
 
-function switchAdminTab(tabName) {
+function switchAdminTab(tabName, swipeDir = 0) {
+  state.activeAdminTab = tabName;
   $('nav-schedule').classList.toggle('active', tabName === 'schedule');
   $('nav-summary').classList.toggle('active', tabName === 'summary');
   $('nav-annual').classList.toggle('active', tabName === 'annual');
   $('nav-employees').classList.toggle('active', tabName === 'employees');
 
-  $('admin-schedule-tab').classList.toggle('hidden', tabName !== 'schedule');
-  $('admin-summary-tab').classList.toggle('hidden', tabName !== 'summary');
-  $('admin-annual-tab').classList.toggle('hidden', tabName !== 'annual');
-  $('admin-employees-tab').classList.toggle('hidden', tabName !== 'employees');
+  const pSched = $('admin-schedule-tab');
+  const pSum = $('admin-summary-tab');
+  const pAnn = $('admin-annual-tab');
+  const pEmp = $('admin-employees-tab');
+  pSched.classList.toggle('hidden', tabName !== 'schedule');
+  pSum.classList.toggle('hidden', tabName !== 'summary');
+  pAnn.classList.toggle('hidden', tabName !== 'annual');
+  pEmp.classList.toggle('hidden', tabName !== 'employees');
+
+  const activeEl = tabName === 'schedule' ? pSched : tabName === 'summary' ? pSum : tabName === 'annual' ? pAnn : pEmp;
+  animateTabPanel(activeEl, swipeDir);
 }
 
 async function renderAdminEmployees() {
@@ -2479,8 +2503,9 @@ function bindEvents() {
     }
   });
 
-  // Logout
+  // Logout (dal menu hamburger)
   $('btn-logout').addEventListener('click', async () => {
+    $('app-drawer').classList.add('hidden');
     await db.logout();
     showAuthView();
   });
@@ -3526,8 +3551,8 @@ function bindEvents() {
     btn.addEventListener('click', () => switchInstallOs(btn.getAttribute('data-install-os')));
   });
 
-  // Modale Profilo & Impostazioni (4 Sezioni)
-  $('btn-open-profile').addEventListener('click', () => {
+  // Apertura modale Profilo & Impostazioni su una sezione specifica
+  function openProfileModal(initialTab = 'account') {
     if (!state.user) return;
     const u = state.user;
     const roleLabel = u.role === 'admin' ? 'Capo / Admin' : u.role === 'super' ? 'Super (Responsabile)' : 'Dipendente';
@@ -3572,9 +3597,115 @@ function bindEvents() {
     // Guida installazione: seleziona automaticamente iPhone o Android in base al dispositivo
     const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
     switchInstallOs(isIos ? 'ios' : 'android');
-    switchProfileTab('account');
+    switchProfileTab(initialTab);
     openModal('profile-modal');
+  }
+
+  // Menu laterale Hamburger (3 righette in alto a destra)
+  function closeDrawer() {
+    $('app-drawer').classList.add('hidden');
+  }
+
+  $('btn-open-menu').addEventListener('click', () => {
+    if (!state.user) return;
+    const u = state.user;
+    const roleLabel = u.role === 'admin' ? 'Capo / Admin' : u.role === 'super' ? `${(u.department || '').toUpperCase()} • ⭐ Super` : (u.department || '').toUpperCase();
+    const initials = (u.full_name || 'VT')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'VT';
+    $('drawer-avatar').textContent = initials;
+    $('drawer-name').textContent = u.full_name;
+    $('drawer-role').textContent = roleLabel;
+    $('app-drawer').classList.remove('hidden');
   });
+
+  $('btn-close-drawer').addEventListener('click', closeDrawer);
+  $('drawer-backdrop').addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeDrawer();
+  });
+
+  document.querySelectorAll('[data-drawer-prof]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.getAttribute('data-drawer-prof');
+      closeDrawer();
+      openProfileModal(tab);
+    });
+  });
+
+  $('btn-drawer-support').addEventListener('click', () => {
+    closeDrawer();
+    $('support-form').reset();
+    openModal('support-modal');
+  });
+
+  // Swipe orizzontale sinistra/destra sulla pagina per cambiare sezione/tab
+  (() => {
+    let sx = 0;
+    let sy = 0;
+    let activeSwipe = false;
+
+    function isInsideHorizontalScrollable(el) {
+      let node = el;
+      while (node && node !== document.body) {
+        if (node.id === 'emp-today-hero') return true;
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(node.tagName)) return true;
+        if (node.classList && (node.classList.contains('sched-table-wrap') || node.classList.contains('emp-week-grid'))) {
+          if (node.scrollWidth > node.clientWidth + 6) return true;
+        }
+        node = node.parentElement;
+      }
+      return false;
+    }
+
+    $('app-view').addEventListener('touchstart', (e) => {
+      if (!state.user || e.touches.length !== 1) return;
+      if (!$('app-drawer').classList.contains('hidden')) return;
+      if (document.querySelector('.modal:not(.hidden)')) return;
+      if (isInsideHorizontalScrollable(e.target)) return;
+      sx = e.touches[0].clientX;
+      sy = e.touches[0].clientY;
+      activeSwipe = true;
+    }, { passive: true });
+
+    $('app-view').addEventListener('touchend', async (e) => {
+      if (!activeSwipe || !state.user) return;
+      activeSwipe = false;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - sx;
+      const dy = t.clientY - sy;
+      if (Math.abs(dx) < 65 || Math.abs(dx) < Math.abs(dy) * 1.6) return;
+
+      const delta = dx < 0 ? 1 : -1; // swipe a sinistra = tab successivo, destra = precedente
+
+      if (state.user.role === 'admin') {
+        const tabs = ['schedule', 'summary', 'annual', 'employees'];
+        const idx = tabs.indexOf(state.activeAdminTab);
+        const nextIdx = idx + delta;
+        if (nextIdx < 0 || nextIdx >= tabs.length) return;
+        const nextTab = tabs[nextIdx];
+        switchAdminTab(nextTab, delta);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        if (nextTab === 'schedule') await renderAdminSchedule();
+        else if (nextTab === 'summary') await renderAdminSummary();
+        else if (nextTab === 'annual') await renderAdminAnnual();
+        else if (nextTab === 'employees') await renderAdminEmployees();
+      } else {
+        const tabs = state.user.role === 'super' ? ['mine', 'annual', 'schedule'] : ['mine', 'annual'];
+        const idx = tabs.indexOf(state.activeEmpTab);
+        const nextIdx = idx + delta;
+        if (nextIdx < 0 || nextIdx >= tabs.length) return;
+        const nextTab = tabs[nextIdx];
+        switchEmployeeTab(nextTab, delta);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        if (nextTab === 'annual') await renderEmployeeAnnual();
+        else if (nextTab === 'schedule') await renderAdminSchedule();
+      }
+    }, { passive: true });
+  })();
 
   $('chk-dark-theme').addEventListener('change', (e) => {
     const on = e.target.checked;
