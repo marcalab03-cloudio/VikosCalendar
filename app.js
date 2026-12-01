@@ -684,20 +684,30 @@ function drawCurrentHeroCard() {
     hoursBtn.disabled = true;
     hoursBtn.textContent = '📅 Turno futuro';
     extraBtn.classList.add('hidden');
-    // Sui giorni futuri mostra il tasto Indisponibilità
-    unavailBtn.classList.remove('hidden');
-    if (ctx.unavail) {
-      const slotTxt = ctx.unavail.lunch && ctx.unavail.dinner
-        ? 'tutto il giorno'
-        : ctx.unavail.lunch ? 'Pranzo' : 'Cena';
-      unavailBtn.classList.add('is-marked');
-      unavailBtn.textContent = `🚫 Indisponibile (${slotTxt}) — modifica`;
+    const hasLunch = Boolean(ctx.sched?.lunch);
+    const hasDinner = Boolean(ctx.sched?.dinner);
+    const hasFreeSlot = !hasLunch || !hasDinner;
+
+    // Indisponibilità consentita SOLO sugli slot non ancora assegnati (prima che escano i turni)
+    if (hasFreeSlot || ctx.unavail) {
+      unavailBtn.classList.remove('hidden');
+      if (ctx.unavail) {
+        const slotTxt = ctx.unavail.lunch && ctx.unavail.dinner
+          ? 'tutto il giorno'
+          : ctx.unavail.lunch ? 'Pranzo' : 'Cena';
+        unavailBtn.classList.add('is-marked');
+        unavailBtn.textContent = `🚫 Indisponibile (${slotTxt}) — modifica`;
+      } else {
+        unavailBtn.classList.remove('is-marked');
+        if (hasLunch && !hasDinner) unavailBtn.textContent = '🚫 Segnala indisponibilità per Cena';
+        else if (!hasLunch && hasDinner) unavailBtn.textContent = '🚫 Segnala indisponibilità per Pranzo';
+        else unavailBtn.textContent = '🚫 Segnala indisponibilità';
+      }
     } else {
-      unavailBtn.classList.remove('is-marked');
-      unavailBtn.textContent = '🚫 Segnala indisponibilità';
+      unavailBtn.classList.add('hidden');
     }
     // Se il dipendente è in turno in questo giorno futuro, mostra "Proponi scambio turno"
-    if (ctx.sched && (ctx.sched.lunch || ctx.sched.dinner)) {
+    if (hasLunch || hasDinner) {
       swapBtn.classList.remove('hidden');
     } else {
       swapBtn.classList.add('hidden');
@@ -818,11 +828,30 @@ function openTodayHoursAction() {
 function openTodayUnavailModal() {
   const ctx = state.todayContext;
   if (!ctx || ctx.dateISO <= TU.todayISO()) return;
+  const hasLunch = Boolean(ctx.sched?.lunch);
+  const hasDinner = Boolean(ctx.sched?.dinner);
+  if (hasLunch && hasDinner && !ctx.unavail) {
+    showToast('Sei già in turno tutto il giorno: usa "Proponi scambio turno".');
+    return;
+  }
   state.unavailTargetDate = ctx.dateISO;
   const u = ctx.unavail;
   $('unavail-modal-title').textContent = `🚫 Indisponibilità — ${formatDayLabel(ctx.dateISO)}`;
-  $('unavail-lunch').checked = u ? Boolean(u.lunch) : true;
-  $('unavail-dinner').checked = u ? Boolean(u.dinner) : true;
+
+  const chkL = $('unavail-lunch');
+  const chkD = $('unavail-dinner');
+  chkL.disabled = hasLunch;
+  chkD.disabled = hasDinner;
+  chkL.checked = hasLunch ? false : (u ? Boolean(u.lunch) : true);
+  chkD.checked = hasDinner ? false : (u ? Boolean(u.dinner) : true);
+
+  $('unavail-lunch-label').innerHTML = hasLunch
+    ? '<span class="muted">☀️ Pranzo (già in turno — usa Scambio turno)</span>'
+    : '<strong>☀️ Non posso a Pranzo</strong>';
+  $('unavail-dinner-label').innerHTML = hasDinner
+    ? '<span class="muted">🌙 Cena (già in turno — usa Scambio turno)</span>'
+    : '<strong>🌙 Non posso a Cena</strong>';
+
   $('unavail-reason').value = u?.reason || '';
   $('btn-remove-unavail').classList.toggle('hidden', !u);
   openModal('unavail-modal');

@@ -884,6 +884,17 @@ class DemoDataService {
       throw new Error('Puoi segnalare indisponibilità solo da oggi in poi.');
     }
     const db = this._load();
+    if (lunch || dinner) {
+      const sc = (db.scheduled_shifts || []).find(
+        (x) => x.user_id === userId && x.work_date === workDate && x.is_published !== false
+      );
+      if (lunch && sc?.lunch) {
+        throw new Error('Sei già in turno a Pranzo in questa giornata: usa "Proponi scambio turno".');
+      }
+      if (dinner && sc?.dinner) {
+        throw new Error('Sei già in turno a Cena in questa giornata: usa "Proponi scambio turno".');
+      }
+    }
     db.unavailabilities = db.unavailabilities || [];
     const idx = db.unavailabilities.findIndex((u) => u.user_id === userId && u.work_date === workDate);
     if (!lunch && !dinner) {
@@ -1686,7 +1697,12 @@ class SupabaseDataService {
         reason: (reason || '').trim(),
         updated_at: new Date().toISOString()
       }, { onConflict: 'user_id,work_date' });
-    if (error) throw new Error(error.message);
+    if (error) {
+      if (/row-level security/i.test(error.message || '')) {
+        throw new Error('Non puoi segnalare indisponibilità su un turno già assegnato: usa "Proponi scambio turno".');
+      }
+      throw new Error(error.message);
+    }
   }
 
   // --- Scambio turni tra colleghi (Supabase: automatico all'accettazione + avviso al Capo) ---

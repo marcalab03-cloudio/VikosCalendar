@@ -684,6 +684,16 @@ for all using (
   user_id = auth.uid()
   and public.is_active_user()
   and work_date >= (now() at time zone 'Europe/Rome')::date
+  and not exists (
+    select 1 from public.scheduled_shifts sc
+    where sc.user_id = auth.uid()
+      and sc.work_date = unavailabilities.work_date
+      and sc.is_published = true
+      and (
+        (unavailabilities.lunch = true and sc.lunch = true)
+        or (unavailabilities.dinner = true and sc.dinner = true)
+      )
+  )
 );
 
 drop policy if exists "unavail_scheduler_all" on public.unavailabilities;
