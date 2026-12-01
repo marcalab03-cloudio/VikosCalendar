@@ -908,10 +908,10 @@ class DemoDataService {
   // --- Scambio turni tra colleghi (Demo: automatico all'accettazione + avviso al Capo) ---
   async getSameDeptColleagues(userId, workDate = null) {
     const db = this._load();
-    const me = db.users.find((u) => u.id === userId);
+    const me = (db.profiles || []).find((u) => u.id === userId);
     if (!me) return [];
     const sched = db.scheduled_shifts || [];
-    return db.users
+    return (db.profiles || [])
       .filter((u) => u.is_active && u.role !== 'admin' && u.department === me.department && u.id !== userId)
       .map((u) => {
         const sc = workDate
@@ -931,7 +931,7 @@ class DemoDataService {
   async getMyShiftSwaps(userId) {
     const db = this._load();
     const swaps = db.shift_swaps || [];
-    const byId = new Map(db.users.map((u) => [u.id, u]));
+    const byId = new Map((db.profiles || []).map((u) => [u.id, u]));
     return swaps
       .filter((s) => s.requester_id === userId || s.target_id === userId)
       .map((s) => ({
@@ -946,7 +946,7 @@ class DemoDataService {
   async getUnseenApprovedSwaps() {
     const db = this._load();
     const swaps = db.shift_swaps || [];
-    const byId = new Map(db.users.map((u) => [u.id, u]));
+    const byId = new Map((db.profiles || []).map((u) => [u.id, u]));
     return swaps
       .filter((s) => s.status === 'approved' && !s.admin_seen)
       .map((s) => ({
@@ -972,8 +972,8 @@ class DemoDataService {
     if (workDate <= window.TimeUtils.todayISO()) throw new Error('Puoi proporre uno scambio solo per turni futuri.');
     const db = this._load();
     db.shift_swaps = db.shift_swaps || [];
-    const reqUser = db.users.find((u) => u.id === requesterId && u.is_active);
-    const tgtUser = db.users.find((u) => u.id === targetId && u.is_active && u.role !== 'admin');
+    const reqUser = (db.profiles || []).find((u) => u.id === requesterId && u.is_active);
+    const tgtUser = (db.profiles || []).find((u) => u.id === targetId && u.is_active && u.role !== 'admin');
     if (!reqUser || !tgtUser || reqUser.department !== tgtUser.department) {
       throw new Error('Puoi scambiare turni solo con colleghi attivi dello stesso reparto.');
     }
@@ -1038,8 +1038,8 @@ class DemoDataService {
     if (hasLoggedHours) {
       throw new Error('Non è possibile scambiare un turno con ore già registrate.');
     }
-    const reqUser = db.users.find((u) => u.id === s.requester_id && u.is_active);
-    const tgtUser = db.users.find((u) => u.id === s.target_id && u.is_active);
+    const reqUser = (db.profiles || []).find((u) => u.id === s.requester_id && u.is_active);
+    const tgtUser = (db.profiles || []).find((u) => u.id === s.target_id && u.is_active);
     if (!reqUser || !tgtUser || reqUser.department !== tgtUser.department) {
       throw new Error('Scambio non più valido (profilo disattivato o reparto diverso).');
     }
