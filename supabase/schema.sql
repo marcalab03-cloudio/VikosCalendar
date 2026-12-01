@@ -438,37 +438,39 @@ begin
     raise exception 'Il turno Cena non può iniziare prima della fine del Pranzo';
   end if;
 
-  -- Controllo anti-anticipo: un dipendente non può inserire orari superiori all'ora corrente di oggi
+  -- Controllo anti-anticipo: sul giorno corrente consente fino al quarto d'ora successivo
+  -- (es. :00-:14 -> max :15; :15-:29 -> max :30; :30-:44 -> max :45; :45-:59 -> ora successiva :00)
   if not caller_admin and new.work_date = (now() at time zone 'Europe/Rome')::date then
     declare
       v_now_min int := extract(hour from (now() at time zone 'Europe/Rome'))::int * 60
                      + extract(minute from (now() at time zone 'Europe/Rome'))::int;
+      v_max_min int := ((v_now_min / 15) + 1) * 15;
       v_t_min int;
     begin
       if new.lunch_start is not null then
         v_t_min := extract(hour from new.lunch_start)::int * 60 + extract(minute from new.lunch_start)::int;
-        if v_t_min > v_now_min then
-          raise exception 'Non puoi inserire un orario di Pranzo superiore all''ora attuale';
+        if v_t_min > v_max_min then
+          raise exception 'Non puoi inserire un orario di Pranzo oltre il quarto d''ora successivo a quello attuale';
         end if;
       end if;
       if new.lunch_end is not null then
         v_t_min := extract(hour from new.lunch_end)::int * 60 + extract(minute from new.lunch_end)::int;
-        if v_t_min > v_now_min then
-          raise exception 'Non puoi inserire un orario di fine Pranzo superiore all''ora attuale';
+        if v_t_min > v_max_min then
+          raise exception 'Non puoi inserire un orario di fine Pranzo oltre il quarto d''ora successivo a quello attuale';
         end if;
       end if;
       if new.dinner_start is not null then
         v_t_min := extract(hour from new.dinner_start)::int * 60 + extract(minute from new.dinner_start)::int;
         if v_t_min < 240 then v_t_min := v_t_min + 1440; end if;
-        if v_t_min > v_now_min then
-          raise exception 'Non puoi inserire un orario di Cena superiore all''ora attuale';
+        if v_t_min > v_max_min then
+          raise exception 'Non puoi inserire un orario di Cena oltre il quarto d''ora successivo a quello attuale';
         end if;
       end if;
       if new.dinner_end is not null then
         v_t_min := extract(hour from new.dinner_end)::int * 60 + extract(minute from new.dinner_end)::int;
         if v_t_min < 240 then v_t_min := v_t_min + 1440; end if;
-        if v_t_min > v_now_min then
-          raise exception 'Non puoi inserire un orario di fine Cena superiore all''ora attuale';
+        if v_t_min > v_max_min then
+          raise exception 'Non puoi inserire un orario di fine Cena oltre il quarto d''ora successivo a quello attuale';
         end if;
       end if;
     end;

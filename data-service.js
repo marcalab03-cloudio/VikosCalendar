@@ -72,11 +72,16 @@ window.TimeUtils = {
     if (lunchEnd && dinnerStart && dinnerStart < lunchEnd) {
       return 'Il turno Cena non può iniziare prima della fine del Pranzo.';
     }
-    // Blocco anti-anticipo: sul giorno corrente i dipendenti non possono inserire orari nel futuro
+    // Blocco anti-anticipo: sul giorno corrente consente fino al quarto d'ora successivo
+    // (es. :00-:14 -> max :15; :15-:29 -> max :30; :30-:44 -> max :45; :45-:59 -> ora successiva :00)
     if (!isAdminOverride && workDate && workDate === this.todayISO()) {
       const now = new Date();
       const nowMins = now.getHours() * 60 + now.getMinutes();
+      const maxAllowedMins = (Math.floor(nowMins / 15) + 1) * 15;
       const nowStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const maxH = Math.floor(maxAllowedMins / 60) % 24;
+      const maxM = maxAllowedMins % 60;
+      const maxStr = `${String(maxH).padStart(2, '0')}:${String(maxM).padStart(2, '0')}`;
       const toMins = (t, isDinner) => {
         if (!t) return null;
         const [h, m] = t.split(':').map(Number);
@@ -90,8 +95,8 @@ window.TimeUtils = {
         toMins(dinnerStart, true),
         toMins(dinnerEnd, true)
       ];
-      if (checks.some((m) => m !== null && m > nowMins)) {
-        return `Non puoi inserire un orario superiore a quello attuale (sono le ${nowStr}).`;
+      if (checks.some((m) => m !== null && m > maxAllowedMins)) {
+        return `Non puoi inserire un orario oltre le ${maxStr} (adesso sono le ${nowStr}).`;
       }
     }
     return null;

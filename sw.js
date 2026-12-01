@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vikos-turni-v60';
+const CACHE_NAME = 'vikos-turni-v61';
 const ASSETS = [
   './',
   './index.html',

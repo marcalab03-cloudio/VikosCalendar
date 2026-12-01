@@ -532,9 +532,11 @@ async function renderTodayHero(keepIndex = false) {
   const monday = TU.getMondayOfWeek(now);
   const weekDays = TU.getWeekDays(monday);
   const startISO = weekDays[0];
-  const endISO = weekDays[6];
+  // Carica fino a 4 settimane avanti così include TUTTI i turni già programmati anche nelle settimane successive
+  const futureLimit = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 34);
+  const endISO = TU.toDateISO(futureLimit);
 
-  const [weekSched, weekShifts, weekNotices, weekCoworkers, yearPays, prevYearPays, weekUnavails] = await Promise.all([
+  const [allSched, allShifts, allNotices, allCoworkers, yearPays, prevYearPays, allUnavails] = await Promise.all([
     db.getUserScheduledRange(state.user.id, startISO, endISO),
     db.getUserShiftsRange(state.user.id, startISO, endISO),
     db.getNoticesRange(startISO, endISO),
@@ -545,23 +547,29 @@ async function renderTodayHero(keepIndex = false) {
   ]);
 
   const paidMonths = new Set([...yearPays, ...prevYearPays].filter((p) => p.is_paid).map((p) => p.year_month));
-  const unavailMap = new Map(weekUnavails.map((u) => [u.work_date, u]));
-  const schedMap = new Map(weekSched.map((sc) => [sc.work_date, sc]));
-  const shiftMap = new Map(weekShifts.map((s) => [s.work_date, s]));
-  const noticeMap = new Map(weekNotices.map((n) => [n.work_date, n.message]));
+  const unavailMap = new Map(allUnavails.map((u) => [u.work_date, u]));
+  const schedMap = new Map(allSched.map((sc) => [sc.work_date, sc]));
+  const shiftMap = new Map(allShifts.map((s) => [s.work_date, s]));
+  const noticeMap = new Map(allNotices.map((n) => [n.work_date, n.message]));
   const cowByDate = new Map();
-  for (const cw of weekCoworkers) {
+  for (const cw of allCoworkers) {
     if (cw.user_id === state.user.id) continue;
     if (!cowByDate.has(cw.work_date)) cowByDate.set(cw.work_date, []);
     cowByDate.get(cw.work_date).push(cw);
   }
 
-  const relevantWeekNotices = weekNotices
+  const relevantWeekNotices = allNotices
     .filter((n) => schedMap.has(n.work_date) && n.message)
     .sort((a, b) => a.work_date.localeCompare(b.work_date));
 
-  // Tutti i 7 giorni della settimana corrente in ordine cronologico (Lun -> Dom)
-  state.heroCards = weekDays.map((iso) => {
+  // Tutti i 7 giorni della settimana corrente + tutti i turni già programmati nelle settimane successive
+  const dateSet = new Set(weekDays);
+  for (const sc of allSched) {
+    if (sc.lunch || sc.dinner) dateSet.add(sc.work_date);
+  }
+  const sortedDates = Array.from(dateSet).sort((a, b) => a.localeCompare(b));
+
+  state.heroCards = sortedDates.map((iso) => {
     const sc = schedMap.get(iso) || null;
     const sh = shiftMap.get(iso) || null;
     const dayNotice = sc && noticeMap.get(iso) ? { work_date: iso, message: noticeMap.get(iso) } : null;
@@ -580,10 +588,10 @@ async function renderTodayHero(keepIndex = false) {
 
   if (prevDateISO) {
     const idx = state.heroCards.findIndex((c) => c.dateISO === prevDateISO);
-    state.heroIndex = idx >= 0 ? idx : Math.max(0, weekDays.indexOf(todayISO));
+    state.heroIndex = idx >= 0 ? idx : Math.max(0, sortedDates.indexOf(todayISO));
   } else {
     // All'apertura mostra SEMPRE il giorno corrente (OGGI)
-    const todayIdx = weekDays.indexOf(todayISO);
+    const todayIdx = sortedDates.indexOf(todayISO);
     state.heroIndex = todayIdx >= 0 ? todayIdx : 0;
   }
   drawCurrentHeroCard();
