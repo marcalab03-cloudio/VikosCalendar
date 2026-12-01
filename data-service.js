@@ -54,7 +54,7 @@ window.TimeUtils = {
     return Math.round((mins / 60) * 100) / 100;
   },
 
-  validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd }) {
+  validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd, workDate = null, isAdminOverride = false }) {
     if (!lunchStart && !dinnerStart) {
       return 'Seleziona almeno un turno (Pranzo o Cena), oppure clicca Elimina.';
     }
@@ -71,6 +71,28 @@ window.TimeUtils = {
     }
     if (lunchEnd && dinnerStart && dinnerStart < lunchEnd) {
       return 'Il turno Cena non può iniziare prima della fine del Pranzo.';
+    }
+    // Blocco anti-anticipo: sul giorno corrente i dipendenti non possono inserire orari nel futuro
+    if (!isAdminOverride && workDate && workDate === this.todayISO()) {
+      const now = new Date();
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+      const nowStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const toMins = (t, isDinner) => {
+        if (!t) return null;
+        const [h, m] = t.split(':').map(Number);
+        let tot = h * 60 + m;
+        if (isDinner && h < 4) tot += 24 * 60; // 00:00-03:45 appartengono alla notte successiva
+        return tot;
+      };
+      const checks = [
+        toMins(lunchStart, false),
+        toMins(lunchEnd, false),
+        toMins(dinnerStart, true),
+        toMins(dinnerEnd, true)
+      ];
+      if (checks.some((m) => m !== null && m > nowMins)) {
+        return `Non puoi inserire un orario superiore a quello attuale (sono le ${nowStr}).`;
+      }
     }
     return null;
   },
@@ -425,7 +447,7 @@ class DemoDataService {
   }
 
   async upsertShift({ userId, workDate, lunchStart, lunchEnd, dinnerStart, dinnerEnd, notes, isAdminOverride, rateOverride }) {
-    const validationErr = window.TimeUtils.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
+    const validationErr = window.TimeUtils.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd, workDate, isAdminOverride });
     if (validationErr) throw new Error(validationErr);
 
     const db = this._load();
@@ -1278,7 +1300,7 @@ class SupabaseDataService {
   }
 
   async upsertShift({ userId, workDate, lunchStart, lunchEnd, dinnerStart, dinnerEnd, notes, isAdminOverride, rateOverride }) {
-    const validationErr = window.TimeUtils.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
+    const validationErr = window.TimeUtils.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd, workDate, isAdminOverride });
     if (validationErr) throw new Error(validationErr);
 
     const payload = {

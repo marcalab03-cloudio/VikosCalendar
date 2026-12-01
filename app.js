@@ -526,51 +526,42 @@ async function renderMissingShiftsBanner() {
 }
 
 async function renderTodayHero(keepIndex = false) {
+  const prevDateISO = keepIndex ? state.heroCards[state.heroIndex]?.dateISO : null;
   const todayISO = TU.todayISO();
   const now = new Date();
-  const past30 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
-  const start30ISO = TU.toDateISO(past30);
   const monday = TU.getMondayOfWeek(now);
   const weekDays = TU.getWeekDays(monday);
+  const startISO = weekDays[0];
+  const endISO = weekDays[6];
 
-  const [recentSched, recentShifts, recentNotices, weekNotices, recentCoworkers, yearPays, prevYearPays, recentUnavails] = await Promise.all([
-    db.getUserScheduledRange(state.user.id, start30ISO, todayISO),
-    db.getUserShiftsRange(state.user.id, start30ISO, todayISO),
-    db.getNoticesRange(start30ISO, todayISO),
-    db.getNoticesRange(weekDays[0], weekDays[6]),
-    db.getCoworkersRange(start30ISO, todayISO),
+  const [weekSched, weekShifts, weekNotices, weekCoworkers, yearPays, prevYearPays, weekUnavails] = await Promise.all([
+    db.getUserScheduledRange(state.user.id, startISO, endISO),
+    db.getUserShiftsRange(state.user.id, startISO, endISO),
+    db.getNoticesRange(startISO, endISO),
+    db.getCoworkersRange(startISO, endISO),
     db.getUserYearPayments(state.user.id, now.getFullYear()),
     now.getMonth() === 0 ? db.getUserYearPayments(state.user.id, now.getFullYear() - 1) : Promise.resolve([]),
-    db.getUserUnavailRange(state.user.id, todayISO, weekDays[6])
+    db.getUserUnavailRange(state.user.id, startISO, endISO)
   ]);
 
   const paidMonths = new Set([...yearPays, ...prevYearPays].filter((p) => p.is_paid).map((p) => p.year_month));
-  const unavailMap = new Map(recentUnavails.map((u) => [u.work_date, u]));
-  const schedMap = new Map(recentSched.map((sc) => [sc.work_date, sc]));
-  const shiftMap = new Map(recentShifts.map((s) => [s.work_date, s]));
-  const noticeMap = new Map(recentNotices.map((n) => [n.work_date, n.message]));
+  const unavailMap = new Map(weekUnavails.map((u) => [u.work_date, u]));
+  const schedMap = new Map(weekSched.map((sc) => [sc.work_date, sc]));
+  const shiftMap = new Map(weekShifts.map((s) => [s.work_date, s]));
+  const noticeMap = new Map(weekNotices.map((n) => [n.work_date, n.message]));
   const cowByDate = new Map();
-  for (const cw of recentCoworkers) {
+  for (const cw of weekCoworkers) {
     if (cw.user_id === state.user.id) continue;
     if (!cowByDate.has(cw.work_date)) cowByDate.set(cw.work_date, []);
     cowByDate.get(cw.work_date).push(cw);
   }
 
-  // Costruisce la lista unica delle date (Oggi sempre prima + ultimi 6 turni pianificati o lavorati)
-  const dateSet = new Set([todayISO]);
-  for (const sc of recentSched) dateSet.add(sc.work_date);
-  for (const s of recentShifts) dateSet.add(s.work_date);
-
-  const sortedDates = Array.from(dateSet)
-    .filter((d) => d <= todayISO)
-    .sort((a, b) => b.localeCompare(a))
-    .slice(0, 7);
-
   const relevantWeekNotices = weekNotices
     .filter((n) => schedMap.has(n.work_date) && n.message)
     .sort((a, b) => a.work_date.localeCompare(b.work_date));
 
-  state.heroCards = sortedDates.map((iso) => {
+  // Tutti i 7 giorni della settimana corrente in ordine cronologico (Lun -> Dom)
+  state.heroCards = weekDays.map((iso) => {
     const sc = schedMap.get(iso) || null;
     const sh = shiftMap.get(iso) || null;
     const dayNotice = sc && noticeMap.get(iso) ? { work_date: iso, message: noticeMap.get(iso) } : null;
@@ -587,8 +578,13 @@ async function renderTodayHero(keepIndex = false) {
     };
   });
 
-  if (!keepIndex || state.heroIndex >= state.heroCards.length) {
-    state.heroIndex = 0;
+  if (prevDateISO) {
+    const idx = state.heroCards.findIndex((c) => c.dateISO === prevDateISO);
+    state.heroIndex = idx >= 0 ? idx : Math.max(0, weekDays.indexOf(todayISO));
+  } else {
+    // All'apertura mostra SEMPRE il giorno corrente (OGGI)
+    const todayIdx = weekDays.indexOf(todayISO);
+    state.heroIndex = todayIdx >= 0 ? todayIdx : 0;
   }
   drawCurrentHeroCard();
 }
@@ -600,6 +596,9 @@ function drawCurrentHeroCard() {
 
   const todayISO = TU.todayISO();
   const yestISO = TU.yesterdayISO();
+  const tom = new Date();
+  tom.setDate(tom.getDate() + 1);
+  const tomISO = TU.toDateISO(tom);
   const [y, m, d] = ctx.dateISO.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
 
@@ -610,11 +609,15 @@ function drawCurrentHeroCard() {
     ? 'OGGI'
     : ctx.dateISO === yestISO
       ? 'IERI'
-      : 'TURNO RECENTE';
+      : ctx.dateISO === tomISO
+        ? 'DOMANI'
+        : ctx.dateISO > todayISO
+          ? 'PROSSIMO GIORNO'
+          : 'GIORNO PASSATO';
 
   $('hero-counter').textContent = `${state.heroIndex + 1} / ${state.heroCards.length}`;
-  $('btn-hero-prev').disabled = state.heroIndex >= state.heroCards.length - 1;
-  $('btn-hero-next').disabled = state.heroIndex <= 0;
+  $('btn-hero-prev').disabled = state.heroIndex <= 0;
+  $('btn-hero-next').disabled = state.heroIndex >= state.heroCards.length - 1;
 
   $('today-hero-date').textContent = dt.toLocaleDateString('it-IT', {
     weekday: 'long',
@@ -793,8 +796,8 @@ async function focusHeroOnDate(iso) {
       isMonthPaid: Boolean(payMonth?.is_paid),
       weekNotices
     });
-    // Mantiene sempre l'ordine cronologico inverso (dal più recente al più vecchio)
-    state.heroCards.sort((a, b) => b.dateISO.localeCompare(a.dateISO));
+    // Mantiene sempre l'ordine cronologico (Lun -> Dom)
+    state.heroCards.sort((a, b) => a.dateISO.localeCompare(b.dateISO));
     state.heroIndex = state.heroCards.findIndex((c) => c.dateISO === iso);
     drawCurrentHeroCard();
   }
@@ -1027,18 +1030,20 @@ async function renderEmployeeWeek() {
     const cell = document.createElement('div');
     cell.className = `emp-week-cell ${stateClass} ${iso === todayISO ? 'today' : ''}`;
 
-    let slotsHtml = unav
-      ? '<div class="emp-week-slots"><span class="slot-pill slot-unavail">🚫 Indisp.</span></div>'
-      : '<div class="slot-off">Riposo</div>';
+    let slotsHtml = '<div class="slot-off">Riposo</div>';
     if (sc) {
       const pills = [];
       if (sc.lunch) {
         const lt = sc.lunch_start ? ` ${TU.formatTimeShort(sc.lunch_start)}` : '';
         pills.push(`<span class="slot-pill slot-lunch">☀️${lt || ' Pranzo'}</span>`);
+      } else if (unav?.lunch) {
+        pills.push('<span class="slot-pill slot-barred">☀️ Pranzo</span>');
       }
       if (sc.dinner) {
         const dtStr = sc.dinner_start ? ` ${TU.formatTimeShort(sc.dinner_start)}` : '';
         pills.push(`<span class="slot-pill slot-dinner">🌙${dtStr || ' Cena'}</span>`);
+      } else if (unav?.dinner) {
+        pills.push('<span class="slot-pill slot-barred">🌙 Cena</span>');
       }
       if (sh) {
         const h = Number(sh.total_hours || 0).toFixed(1);
@@ -1052,6 +1057,9 @@ async function renderEmployeeWeek() {
       if (noticeMsg) {
         pills.push('<span class="slot-pill slot-notice">📢 Avviso</span>');
       }
+      if (unav && (unav.lunch || unav.dinner)) {
+        pills.push('<div class="week-unavail-hint">Tieni premuto: annulla</div>');
+      }
       slotsHtml = `<div class="emp-week-slots">${pills.join('')}</div>`;
     } else if (sh) {
       const h = Number(sh.total_hours || 0).toFixed(2);
@@ -1062,6 +1070,12 @@ async function renderEmployeeWeek() {
           <span class="slot-pill slot-dinner">${h} h</span>
         </div>
       `;
+    } else if (unav) {
+      const barredPills = [];
+      if (unav.lunch) barredPills.push('<span class="slot-pill slot-barred">☀️ Pranzo</span>');
+      if (unav.dinner) barredPills.push('<span class="slot-pill slot-barred">🌙 Cena</span>');
+      barredPills.push('<div class="week-unavail-hint">Tieni premuto: annulla</div>');
+      slotsHtml = `<div class="emp-week-slots">${barredPills.join('')}</div>`;
     }
 
     const dayCows = sc ? (cowByDate.get(iso) || []) : [];
@@ -1077,10 +1091,77 @@ async function renderEmployeeWeek() {
       ${cowHtml}
     `;
 
-    // Cliccando qualsiasi giorno della griglia settimanale, apre quel giorno nella Hero Card in alto
+    // Cliccando apre il giorno nella Hero Card; tenendo premuto su un'indisponibilità chiede conferma per annullarla
     cell.style.cursor = 'pointer';
-    cell.title = 'Tocca per vedere questo giorno nella scheda in alto';
+    cell.title = unav
+      ? 'Tocca per aprire in alto • Tieni premuto per annullare l\'indisponibilità'
+      : 'Tocca per vedere questo giorno nella scheda in alto';
+
+    let lpTimer = null;
+    let didLongPress = false;
+    let lpStartX = 0;
+    let lpStartY = 0;
+
+    if (unav && iso > todayISO) {
+      const triggerCancelUnavail = async () => {
+        didLongPress = true;
+        if (navigator.vibrate) navigator.vibrate(25);
+        if (!confirm(`Vuoi annullare la tua indisponibilità per ${formatDayLabel(iso)}?`)) return;
+        try {
+          await db.setUnavailability({
+            userId: state.user.id,
+            workDate: iso,
+            lunch: false,
+            dinner: false,
+            reason: ''
+          });
+          showToast('Indisponibilità annullata!');
+          await Promise.all([renderTodayHero(true), renderEmployeeWeek()]);
+        } catch (err) {
+          showToast('Errore: ' + err.message);
+        }
+      };
+
+      const startLp = (x, y) => {
+        didLongPress = false;
+        lpStartX = x;
+        lpStartY = y;
+        clearTimeout(lpTimer);
+        lpTimer = setTimeout(triggerCancelUnavail, 550);
+      };
+      const cancelLp = () => {
+        clearTimeout(lpTimer);
+        lpTimer = null;
+      };
+
+      cell.addEventListener('touchstart', (ev) => {
+        if (ev.touches.length !== 1) return;
+        startLp(ev.touches[0].clientX, ev.touches[0].clientY);
+      }, { passive: true });
+      cell.addEventListener('touchmove', (ev) => {
+        if (!lpTimer || ev.touches.length !== 1) return;
+        if (Math.abs(ev.touches[0].clientX - lpStartX) > 10 || Math.abs(ev.touches[0].clientY - lpStartY) > 10) {
+          cancelLp();
+        }
+      }, { passive: true });
+      cell.addEventListener('touchend', cancelLp, { passive: true });
+      cell.addEventListener('touchcancel', cancelLp, { passive: true });
+      cell.addEventListener('mousedown', (ev) => {
+        if (ev.button !== 0) return;
+        startLp(ev.clientX, ev.clientY);
+      });
+      cell.addEventListener('mouseup', cancelLp);
+      cell.addEventListener('mouseleave', cancelLp);
+      cell.addEventListener('contextmenu', (ev) => {
+        if (unav) ev.preventDefault();
+      });
+    }
+
     cell.addEventListener('click', () => {
+      if (didLongPress) {
+        didLongPress = false;
+        return;
+      }
       focusHeroOnDate(iso);
     });
 
@@ -2432,7 +2513,14 @@ function updateShiftPreview() {
   const dinnerStart = dinnerFilled ? $('dinner-start').value : null;
   const dinnerEnd = dinnerFilled ? $('dinner-end').value : null;
 
-  const err = TU.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
+  const err = TU.validateShiftTimes({
+    lunchStart,
+    lunchEnd,
+    dinnerStart,
+    dinnerEnd,
+    workDate: state.shiftTarget.workDate,
+    isAdminOverride: Boolean(state.shiftTarget.isAdminOverride)
+  });
   if (err) {
     $('shift-preview').innerHTML = `<span style="color:var(--danger);font-weight:600;">⚠️ ${escapeHtml(err)}</span>`;
     return;
@@ -2653,8 +2741,8 @@ function bindEvents() {
       }
     });
   });
-  $('btn-hero-prev').addEventListener('click', () => stepHeroCard(1));
-  $('btn-hero-next').addEventListener('click', () => stepHeroCard(-1));
+  $('btn-hero-prev').addEventListener('click', () => stepHeroCard(-1));
+  $('btn-hero-next').addEventListener('click', () => stepHeroCard(1));
 
   let heroTouchX = null;
   let heroTouchY = null;
@@ -2674,8 +2762,8 @@ function bindEvents() {
       if (dx > 0) openTodayHoursAction(); // swipe destra -> orari
       else openTodayNoticesModal(); // swipe sinistra -> avvisi
     } else if (Math.abs(dy) > 45 && Math.abs(dy) > Math.abs(dx) * 1.2) {
-      if (dy < 0) stepHeroCard(1); // swipe dal basso verso l'alto -> turno precedente (ultimi 7)
-      else stepHeroCard(-1); // swipe dall'alto verso il basso -> torna verso oggi
+      if (dy < 0) stepHeroCard(1); // swipe verso l'alto -> giorno successivo della settimana
+      else stepHeroCard(-1); // swipe verso il basso -> giorno precedente della settimana
     }
   }, { passive: true });
 
@@ -2805,7 +2893,14 @@ function bindEvents() {
     const dinnerStart = dinnerFilled ? $('dinner-start').value : null;
     const dinnerEnd = dinnerFilled ? $('dinner-end').value : null;
 
-    const validationErr = TU.validateShiftTimes({ lunchStart, lunchEnd, dinnerStart, dinnerEnd });
+    const validationErr = TU.validateShiftTimes({
+      lunchStart,
+      lunchEnd,
+      dinnerStart,
+      dinnerEnd,
+      workDate: state.shiftTarget.workDate,
+      isAdminOverride: Boolean(state.shiftTarget.isAdminOverride)
+    });
     if (validationErr) {
       errEl.textContent = validationErr;
       errEl.classList.remove('hidden');
