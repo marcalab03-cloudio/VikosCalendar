@@ -23,6 +23,7 @@ const state = {
   admEmployees: [],
   admMonthShifts: [],
   admMonthPayments: [],
+  admExpandedDays: new Set(),
   // Stato modali
   shiftTarget: null, // { userId, workDate, rate, isAdminOverride, existingShift }
   detailEmp: null,
@@ -1467,7 +1468,7 @@ async function renderAdminSummary() {
   $('adm-kpi-total').textContent = TU.formatEur(teamEuro);
   $('adm-kpi-active').textContent = String(activeWithShifts);
 
-  // Cronologia completa di TUTTI i turni del mese (giorno per giorno, più recenti in alto)
+  // Cronologia raggruppata per GIORNO (più recenti in alto); cliccando sul giorno si espande il resoconto dipendenti
   const empById = new Map(employees.map((e) => [e.id, e]));
   const allShiftsEl = $('adm-all-shifts-list');
   allShiftsEl.innerHTML = '';
@@ -1484,47 +1485,124 @@ async function renderAdminSummary() {
     return;
   }
 
+  // Raggruppa per data
+  const shiftsByDate = new Map();
   for (const s of filteredAllShifts) {
-    const emp = empById.get(s.user_id);
-    const h = Number(s.total_hours || 0);
-    const rate = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
-    const parts = [];
-    if (s.lunch_start && s.lunch_end) parts.push(`☀️ ${TU.formatTimeShort(s.lunch_start)}–${TU.formatTimeShort(s.lunch_end)}`);
-    if (s.dinner_start && s.dinner_end) parts.push(`🌙 ${TU.formatTimeShort(s.dinner_start)}–${TU.formatTimeShort(s.dinner_end)}`);
-    if (s.notes) parts.push(`📝 ${escapeHtml(s.notes)}`);
+    if (!shiftsByDate.has(s.work_date)) shiftsByDate.set(s.work_date, []);
+    shiftsByDate.get(s.work_date).push(s);
+  }
 
-    const longWarnText = getShiftLongWarning(s);
-    const badges = [
-      deptBadge(emp.department),
-      s.status === 'pending_approval' ? '<span class="badge badge-pending">⏳ In attesa</span>' : '',
-      s.status === 'rejected' ? '<span class="badge badge-rejected">❌ Rifiutato</span>' : '',
-      s.is_extra && isShiftApproved(s) ? '<span class="badge badge-paid">⚡ Extra</span>' : '',
-      longWarnText ? `<span class="badge badge-warn">${longWarnText}</span>` : ''
+  const deptOrder = { cucina: 0, sala: 1, altro: 2 };
+  const sortedDates = Array.from(shiftsByDate.keys()).sort((a, b) => b.localeCompare(a));
+
+  for (const dateISO of sortedDates) {
+    const dayShifts = shiftsByDate.get(dateISO).sort((a, b) => {
+      const ea = empById.get(a.user_id);
+      const eb = empById.get(b.user_id);
+      const da = deptOrder[ea?.department] ?? 9;
+      const db = deptOrder[eb?.department] ?? 9;
+      if (da !== db) return da - db;
+      return (ea?.full_name || '').localeCompare(eb?.full_name || '', 'it');
+    });
+
+    let dayHours = 0;
+    let dayEuro = 0;
+    let pendingCount = 0;
+    let warnCount = 0;
+
+    for (const s of dayShifts) {
+      const emp = empById.get(s.user_id);
+      const h = Number(s.total_hours || 0);
+      const rate = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+      if (isShiftApproved(s)) {
+        dayHours += h;
+        dayEuro += h * rate;
+      }
+      if (s.status === 'pending_approval') pendingCount += 1;
+      if (getShiftLongWarning(s)) warnCount += 1;
+    }
+
+    const details = document.createElement('details');
+    details.className = 'adm-day-group';
+    if (state.admExpandedDays.has(dateISO)) {
+      details.open = true;
+    }
+    details.addEventListener('toggle', () => {
+      if (details.open) state.admExpandedDays.add(dateISO);
+      else state.admExpandedDays.delete(dateISO);
+    });
+
+    const empCountLabel = dayShifts.length === 1 ? '1 dipendente' : `${dayShifts.length} dipendenti`;
+    const summaryBadges = [
+      pendingCount > 0 ? `<span class="badge badge-pending">⏳ ${pendingCount} in attesa</span>` : '',
+      warnCount > 0 ? `<span class="badge badge-warn">⚠️ ${warnCount} lungo</span>` : ''
     ].filter(Boolean).join(' ');
 
-    const row = document.createElement('div');
-    row.className = 'day-row editable has-shift';
-    row.innerHTML = `
-      <div class="day-main">
-        <div class="day-title">${formatDayLabel(s.work_date)} — ${escapeHtml(emp.full_name)} ${badges}</div>
-        <div class="day-shifts-text">${parts.join(' • ')}</div>
+    const summary = document.createElement('summary');
+    summary.className = 'adm-day-summary';
+    summary.innerHTML = `
+      <div class="adm-day-summary-left">
+        <span class="adm-day-chevron" aria-hidden="true">▸</span>
+        <div>
+          <div class="day-title">${formatDayLabel(dateISO)} ${summaryBadges}</div>
+          <div class="muted small-text">${empCountLabel} • tocca per espandere</div>
+        </div>
       </div>
       <div class="day-right">
-        <div class="day-hours">${h.toFixed(2)} h</div>
-        <div class="day-earn">${isShiftApproved(s) ? TU.formatEur(h * rate) : 'Non contato'}</div>
+        <div class="day-hours">${dayHours.toFixed(2)} h</div>
+        <div class="day-earn">${TU.formatEur(dayEuro)}</div>
       </div>
     `;
-    row.addEventListener('click', () => {
-      openShiftModal({
-        userId: emp.id,
-        empName: emp.full_name,
-        workDate: s.work_date,
-        rate,
-        isAdminOverride: true,
-        existingShift: s
+    details.appendChild(summary);
+
+    const body = document.createElement('div');
+    body.className = 'adm-day-body';
+
+    for (const s of dayShifts) {
+      const emp = empById.get(s.user_id);
+      const h = Number(s.total_hours || 0);
+      const rate = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+      const parts = [];
+      if (s.lunch_start && s.lunch_end) parts.push(`☀️ ${TU.formatTimeShort(s.lunch_start)}–${TU.formatTimeShort(s.lunch_end)}`);
+      if (s.dinner_start && s.dinner_end) parts.push(`🌙 ${TU.formatTimeShort(s.dinner_start)}–${TU.formatTimeShort(s.dinner_end)}`);
+      if (s.notes) parts.push(`📝 ${escapeHtml(s.notes)}`);
+
+      const longWarnText = getShiftLongWarning(s);
+      const badges = [
+        deptBadge(emp.department),
+        s.status === 'pending_approval' ? '<span class="badge badge-pending">⏳ In attesa</span>' : '',
+        s.status === 'rejected' ? '<span class="badge badge-rejected">❌ Rifiutato</span>' : '',
+        s.is_extra && isShiftApproved(s) ? '<span class="badge badge-paid">⚡ Extra</span>' : '',
+        longWarnText ? `<span class="badge badge-warn">${longWarnText}</span>` : ''
+      ].filter(Boolean).join(' ');
+
+      const row = document.createElement('div');
+      row.className = 'adm-day-emp-row';
+      row.innerHTML = `
+        <div class="day-main">
+          <div class="day-title">${escapeHtml(emp.full_name)} ${badges}</div>
+          <div class="day-shifts-text">${parts.join(' • ') || 'Nessun orario'}</div>
+        </div>
+        <div class="day-right">
+          <div class="day-hours">${h.toFixed(2)} h</div>
+          <div class="day-earn">${isShiftApproved(s) ? TU.formatEur(h * rate) : 'Non contato'}</div>
+        </div>
+      `;
+      row.addEventListener('click', () => {
+        openShiftModal({
+          userId: emp.id,
+          empName: emp.full_name,
+          workDate: s.work_date,
+          rate,
+          isAdminOverride: true,
+          existingShift: s
+        });
       });
-    });
-    allShiftsEl.appendChild(row);
+      body.appendChild(row);
+    }
+
+    details.appendChild(body);
+    allShiftsEl.appendChild(details);
   }
 }
 
