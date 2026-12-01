@@ -4276,8 +4276,8 @@ function bindEvents() {
       $('sel-admin-start-tab').value = localStorage.getItem('vikos_admin_start_tab') === 'schedule' ? 'schedule' : 'summary';
       // Popola orari predefiniti e chiusure settimanali (Lun..Dom, Pranzo/Cena separati)
       const rs = state.restaurantSettings || { default_lunch_start: '10:00', default_dinner_start: '18:30', closed_slots: {} };
-      $('rest-def-lunch').innerHTML = SCHED_LUNCH_OPTS.map((t) => `<option value="${t}" ${t === rs.default_lunch_start ? 'selected' : ''}>${t}</option>`).join('');
-      $('rest-def-dinner').innerHTML = SCHED_DINNER_OPTS.map((t) => `<option value="${t}" ${t === rs.default_dinner_start ? 'selected' : ''}>${t}</option>`).join('');
+      $('rest-def-lunch').innerHTML = buildTimeOptions(10, 15).map((t) => `<option value="${t}" ${t === rs.default_lunch_start ? 'selected' : ''}>${t}</option>`).join('');
+      $('rest-def-dinner').innerHTML = buildTimeOptions(17, 22).map((t) => `<option value="${t}" ${t === rs.default_dinner_start ? 'selected' : ''}>${t}</option>`).join('');
       const fullWeekNames = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
       $('rest-closures-grid').innerHTML = fullWeekNames.map((dayName, idx) => {
         const cl = rs.closed_slots?.[String(idx)] || {};
