@@ -1024,13 +1024,14 @@ async function renderEmployeeWeek() {
     const hoursDone = Boolean(sh && iso <= todayISO);
     const isOff = !sc && !sh && !unav;
     const isUnavailOnly = !sc && !sh && Boolean(unav);
+    const isUnavailFull = isUnavailOnly && Boolean(unav.lunch && unav.dinner);
 
     const stateClass = hoursDone
       ? 'hours-done'
       : needsHours
         ? 'needs-hours'
         : isUnavailOnly
-          ? 'is-unavail'
+          ? (isUnavailFull ? 'is-unavail is-unavail-full' : 'is-unavail')
           : (sc || sh)
             ? 'working'
             : 'is-off';
