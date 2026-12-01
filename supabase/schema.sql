@@ -699,3 +699,263 @@ for select using (user_id = auth.uid() or public.is_admin());
 drop policy if exists "payments_admin_all" on public.monthly_payments;
 create policy "payments_admin_all" on public.monthly_payments
 for all using (public.is_admin()) with check (public.is_admin());
+
+-- ============================================================================
+-- 8. SCAMBIO TURNI TRA COLLEGHI (SHIFT SWAP)
+-- Flusso: Dipendente propone -> Collega accetta -> Admin/Super approva
+-- ============================================================================
+create table if not exists public.shift_swaps (
+  id uuid primary key default gen_random_uuid(),
+  work_date date not null,
+  slot text not null check (slot in ('lunch', 'dinner', 'both')),
+  requester_id uuid not null references public.profiles(id) on delete cascade,
+  target_id uuid not null references public.profiles(id) on delete cascade,
+  status text not null default 'pending_colleague'
+    check (status in ('pending_colleague', 'pending_approval', 'approved', 'rejected', 'cancelled')),
+  note text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint shift_swaps_diff_users check (requester_id <> target_id)
+);
+
+create index if not exists idx_shift_swaps_date on public.shift_swaps(work_date);
+create index if not exists idx_shift_swaps_status on public.shift_swaps(status);
+
+alter table public.shift_swaps enable row level security;
+
+drop policy if exists "swaps_select" on public.shift_swaps;
+create policy "swaps_select" on public.shift_swaps
+for select using (
+  (public.is_active_user() and (requester_id = auth.uid() or target_id = auth.uid()))
+  or public.is_scheduler()
+);
+
+drop policy if exists "swaps_insert" on public.shift_swaps;
+create policy "swaps_insert" on public.shift_swaps
+for insert with check (
+  requester_id = auth.uid()
+  and target_id <> auth.uid()
+  and public.is_active_user()
+  and status = 'pending_colleague'
+  and work_date > (now() at time zone 'Europe/Rome')::date
+);
+
+-- Il collega destinatario può accettare/rifiutare; il richiedente può annullare
+drop policy if exists "swaps_update_participant" on public.shift_swaps;
+create policy "swaps_update_participant" on public.shift_swaps
+for update using (
+  public.is_active_user()
+  and (
+    (target_id = auth.uid() and status = 'pending_colleague')
+    or (requester_id = auth.uid() and status in ('pending_colleague', 'pending_approval'))
+  )
+) with check (
+  public.is_active_user()
+  and (
+    (target_id = auth.uid() and status in ('pending_approval', 'rejected'))
+    or (requester_id = auth.uid() and status = 'cancelled')
+  )
+);
+
+-- RPC: Colleghi attivi dello stesso reparto (solo id e nome, nessuna paga/email)
+create or replace function public.get_same_dept_colleagues()
+returns table (id uuid, full_name text, department text)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_dept text;
+begin
+  select p.department into v_dept
+  from public.profiles p
+  where p.id = auth.uid() and p.is_active = true;
+
+  if v_dept is null then
+    return;
+  end if;
+
+  return query
+  select p.id, p.full_name, p.department
+  from public.profiles p
+  where p.is_active = true
+    and p.role in ('employee', 'super')
+    and p.department = v_dept
+    and p.id <> auth.uid()
+  order by p.full_name asc;
+end;
+$$;
+
+-- RPC: Scambi in cui l'utente corrente è coinvolto (con nomi leggibili)
+create or replace function public.get_my_shift_swaps()
+returns table (
+  id uuid,
+  work_date date,
+  slot text,
+  requester_id uuid,
+  requester_name text,
+  target_id uuid,
+  target_name text,
+  department text,
+  status text,
+  note text,
+  created_at timestamptz
+)
+language sql
+security definer
+set search_path = public
+as $$
+  select
+    s.id, s.work_date, s.slot,
+    s.requester_id, pr.full_name as requester_name,
+    s.target_id, pt.full_name as target_name,
+    pr.department,
+    s.status, s.note, s.created_at
+  from public.shift_swaps s
+  join public.profiles pr on pr.id = s.requester_id
+  join public.profiles pt on pt.id = s.target_id
+  where (s.requester_id = auth.uid() or s.target_id = auth.uid())
+    and s.work_date >= ((now() at time zone 'Europe/Rome')::date - 7)
+  order by s.work_date asc, s.created_at desc;
+$$;
+
+-- RPC: Scambi accettati dal collega in attesa di approvazione Admin/Super
+create or replace function public.get_pending_approval_swaps()
+returns table (
+  id uuid,
+  work_date date,
+  slot text,
+  requester_id uuid,
+  requester_name text,
+  target_id uuid,
+  target_name text,
+  department text,
+  status text,
+  note text,
+  created_at timestamptz
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_scheduler() then
+    raise exception 'Solo Capo o Super possono vedere gli scambi da approvare.';
+  end if;
+
+  return query
+  select
+    s.id, s.work_date, s.slot,
+    s.requester_id, pr.full_name as requester_name,
+    s.target_id, pt.full_name as target_name,
+    pr.department,
+    s.status, s.note, s.created_at
+  from public.shift_swaps s
+  join public.profiles pr on pr.id = s.requester_id
+  join public.profiles pt on pt.id = s.target_id
+  where s.status = 'pending_approval'
+    and (public.is_admin() or (s.requester_id <> auth.uid() and s.target_id <> auth.uid()))
+  order by s.work_date asc, s.created_at asc;
+end;
+$$;
+
+-- RPC: Approvazione / rifiuto finale dello scambio (aggiorna atomicamente scheduled_shifts)
+create or replace function public.review_shift_swap(p_swap_id uuid, p_approve boolean)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_swap record;
+  v_req record;
+  v_tgt record;
+  v_req_lunch boolean;
+  v_req_dinner boolean;
+  v_tgt_lunch boolean;
+  v_tgt_dinner boolean;
+  v_move_lunch boolean;
+  v_move_dinner boolean;
+begin
+  if not public.is_scheduler() then
+    raise exception 'Non autorizzato.';
+  end if;
+
+  select * into v_swap from public.shift_swaps where id = p_swap_id;
+  if not found then
+    raise exception 'Richiesta di scambio non trovata.';
+  end if;
+  if v_swap.status <> 'pending_approval' then
+    raise exception 'Questa richiesta non è più in attesa di approvazione.';
+  end if;
+  if not public.is_admin() and (v_swap.requester_id = auth.uid() or v_swap.target_id = auth.uid()) then
+    raise exception 'Non puoi approvare uno scambio che ti riguarda.';
+  end if;
+
+  if not p_approve then
+    update public.shift_swaps
+    set status = 'rejected', updated_at = now()
+    where id = p_swap_id;
+    return;
+  end if;
+
+  v_move_lunch := v_swap.slot in ('lunch', 'both');
+  v_move_dinner := v_swap.slot in ('dinner', 'both');
+
+  select * into v_req from public.scheduled_shifts
+  where user_id = v_swap.requester_id and work_date = v_swap.work_date;
+
+  select * into v_tgt from public.scheduled_shifts
+  where user_id = v_swap.target_id and work_date = v_swap.work_date;
+
+  -- Aggiorna richiedente (toglie gli slot ceduti)
+  if found or v_req.id is not null then
+    v_req_lunch := coalesce(v_req.lunch, false) and not v_move_lunch;
+    v_req_dinner := coalesce(v_req.dinner, false) and not v_move_dinner;
+    if v_req.id is not null then
+      if not v_req_lunch and not v_req_dinner then
+        delete from public.scheduled_shifts where id = v_req.id;
+      else
+        update public.scheduled_shifts
+        set lunch = v_req_lunch,
+            lunch_start = case when v_req_lunch then lunch_start else null end,
+            dinner = v_req_dinner,
+            dinner_start = case when v_req_dinner then dinner_start else null end,
+            is_published = true,
+            has_draft = false,
+            updated_at = now()
+        where id = v_req.id;
+      end if;
+    end if;
+  end if;
+
+  -- Aggiorna destinatario (aggiunge gli slot presi in carico)
+  v_tgt_lunch := coalesce(v_tgt.lunch, false) or v_move_lunch;
+  v_tgt_dinner := coalesce(v_tgt.dinner, false) or v_move_dinner;
+  insert into public.scheduled_shifts (
+    user_id, work_date, lunch, lunch_start, dinner, dinner_start, is_published, has_draft, updated_at
+  ) values (
+    v_swap.target_id,
+    v_swap.work_date,
+    v_tgt_lunch,
+    case when v_move_lunch then coalesce(v_req.lunch_start, v_tgt.lunch_start) else v_tgt.lunch_start end,
+    v_tgt_dinner,
+    case when v_move_dinner then coalesce(v_req.dinner_start, v_tgt.dinner_start) else v_tgt.dinner_start end,
+    true,
+    false,
+    now()
+  )
+  on conflict (user_id, work_date) do update set
+    lunch = excluded.lunch,
+    lunch_start = excluded.lunch_start,
+    dinner = excluded.dinner,
+    dinner_start = excluded.dinner_start,
+    is_published = true,
+    has_draft = false,
+    updated_at = now();
+
+  update public.shift_swaps
+  set status = 'approved', updated_at = now()
+  where id = p_swap_id;
+end;
+$$;

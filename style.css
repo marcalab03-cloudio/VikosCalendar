@@ -23,6 +23,10 @@
   box-sizing: border-box;
 }
 
+html.large-text {
+  font-size: 118%;
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -528,6 +532,12 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .topbar-logo {
@@ -1928,6 +1938,199 @@ body {
 
 .btn-whatsapp:hover {
   background: #166534;
+}
+
+/* Scheda "Oggi al Vikos" (Admin / Super) */
+.today-overview-card {
+  border-left: 4px solid var(--primary);
+  background: linear-gradient(180deg, #ffffff 0%, #fdf7f8 100%);
+  padding: 14px 16px;
+}
+
+.today-overview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.today-overview-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.today-slot-col {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.88rem;
+}
+
+.today-slot-title {
+  font-weight: 700;
+  color: var(--primary);
+  margin-bottom: 6px;
+}
+
+.today-slot-line {
+  margin-top: 3px;
+  line-height: 1.4;
+}
+
+/* Box Indisponibilità della settimana (Admin / Super) */
+.week-unavails-box {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 12px;
+  padding: 11px 14px;
+  font-size: 0.86rem;
+  color: #991b1b;
+}
+
+.week-unavails-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.week-unavail-pill {
+  display: inline-block;
+  background: #ffffff;
+  border: 1px solid #fca5a5;
+  color: #7f1d1d;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+/* Shift Swap Banner & Hero Button */
+.swap-banner {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-left: 4px solid #2563eb;
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.swap-banner-header {
+  color: #1e3a8a;
+  margin-bottom: 8px;
+  font-size: 0.92rem;
+}
+
+.btn-hero-swap {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.btn-hero-swap:hover {
+  background: rgba(255, 255, 255, 0.34);
+}
+
+/* Indicatori stato nella griglia settimanale dipendente */
+.emp-week-cell.needs-hours {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+
+.emp-week-cell.hours-done {
+  border-color: #86efac;
+}
+
+.week-cell-badge-warn {
+  color: #b45309;
+  font-weight: 700;
+  font-size: 0.72rem;
+  margin-top: 2px;
+}
+
+.week-cell-badge-ok {
+  color: #15803d;
+  font-weight: 700;
+  font-size: 0.72rem;
+  margin-top: 2px;
+}
+
+.week-cell-badge-swap {
+  color: #1d4ed8;
+  font-weight: 700;
+  font-size: 0.72rem;
+  margin-top: 2px;
+}
+
+/* Modale Profilo */
+.profile-box {
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-soft-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.profile-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.switch-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  color: var(--primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.switch-inline input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
+}
+
+/* Mobile Bottom Tab Bar (stile app nativa su smartphone) */
+@media (max-width: 720px) {
+  .today-overview-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    margin: 0;
+    border-radius: 0;
+    background: #ffffff;
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -4px 16px rgba(104, 21, 41, 0.12);
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    gap: 4px;
+  }
+
+  .admin-nav .admin-tab {
+    padding: 9px 4px;
+    font-size: 0.78rem;
+    line-height: 1.15;
+    border-radius: 10px;
+  }
+
+  #app-view .app-footer {
+    padding-bottom: 84px;
+  }
+
+  .toast {
+    bottom: 76px;
+  }
 }
 
 /* Responsive */

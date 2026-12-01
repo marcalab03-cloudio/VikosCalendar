@@ -32,7 +32,9 @@ const state = {
   detailTotalHours: 0,
   editEmpId: null,
   lastAppError: null,
-  waitingSw: null
+  waitingSw: null,
+  deferredInstallPrompt: null,
+  swapTargetCtx: null
 };
 
 // --- Utilità DOM ---
@@ -265,6 +267,21 @@ async function initApp() {
   const appVer = `v${window.APP_CONFIG?.APP_VERSION || '1.0.0'}`;
   document.querySelectorAll('.app-version-label').forEach((el) => {
     el.textContent = appVer;
+  });
+
+  // Ripristina preferenza "Testo grande (A+)"
+  if (localStorage.getItem('vikos_large_text') === '1') {
+    document.documentElement.classList.add('large-text');
+    const chkLt = $('chk-large-text');
+    if (chkLt) chkLt.checked = true;
+  }
+
+  // Cattura prompt di installazione PWA nativo (Android/Chrome/Edge)
+  window.addEventListener('beforeinstallprompt', (ev) => {
+    ev.preventDefault();
+    state.deferredInstallPrompt = ev;
+    const btnInst = $('btn-pwa-install');
+    if (btnInst) btnInst.classList.remove('hidden');
   });
 
   // Gestisce il ritorno dal link email "Password dimenticata" di Supabase
@@ -647,6 +664,7 @@ function drawCurrentHeroCard() {
   const hoursBtn = $('btn-hero-hours');
   const extraBtn = $('btn-hero-extra');
   const unavailBtn = $('btn-hero-unavail');
+  const swapBtn = $('btn-hero-swap');
 
   if (ctx.dateISO > todayISO) {
     hoursBtn.disabled = true;
@@ -664,14 +682,22 @@ function drawCurrentHeroCard() {
       unavailBtn.classList.remove('is-marked');
       unavailBtn.textContent = '🚫 Segnala indisponibilità';
     }
+    // Se il dipendente è in turno in questo giorno futuro, mostra "Proponi scambio turno"
+    if (ctx.sched && (ctx.sched.lunch || ctx.sched.dinner)) {
+      swapBtn.classList.remove('hidden');
+    } else {
+      swapBtn.classList.add('hidden');
+    }
   } else if (ctx.isMonthPaid) {
     hoursBtn.disabled = true;
     hoursBtn.textContent = '🔒 Mese saldato';
     extraBtn.classList.add('hidden');
     unavailBtn.classList.add('hidden');
+    swapBtn.classList.add('hidden');
   } else {
     hoursBtn.disabled = false;
     unavailBtn.classList.add('hidden');
+    swapBtn.classList.add('hidden');
     if (!ctx.sched && !ctx.shift) {
       hoursBtn.textContent = '⏱️ Inserisci orari';
     } else if (ctx.shift) {
@@ -842,21 +868,90 @@ function openTodayNoticesModal() {
   openModal('notice-modal');
 }
 
+function formatSwapSlotLabel(slot) {
+  if (slot === 'lunch') return '☀️ Pranzo';
+  if (slot === 'dinner') return '🌙 Cena';
+  return '☀️ Pranzo + 🌙 Cena';
+}
+
+function renderEmployeeSwapBanner(swaps) {
+  const banner = $('emp-swap-banner');
+  const list = $('emp-swap-list');
+  const active = (swaps || []).filter((s) => s.status === 'pending_colleague' || s.status === 'pending_approval');
+
+  if (active.length === 0) {
+    banner.classList.add('hidden');
+    list.innerHTML = '';
+    return;
+  }
+
+  banner.classList.remove('hidden');
+  list.innerHTML = '';
+
+  for (const s of active) {
+    const isIncoming = s.target_id === state.user.id;
+    const item = document.createElement('div');
+    item.className = 'pending-item';
+
+    if (isIncoming && s.status === 'pending_colleague') {
+      item.innerHTML = `
+        <div>
+          <strong>${escapeHtml(s.requester_name)}</strong> ti chiede di coprire <strong>${formatDayLabel(s.work_date)}</strong> (${formatSwapSlotLabel(s.slot)})
+          ${s.note ? `<div class="small-text muted">📝 ${escapeHtml(s.note)}</div>` : ''}
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-approve btn-sm" data-swap-id="${s.id}" data-swap-action="accept">✅ Accetto</button>
+          <button type="button" class="btn btn-danger btn-sm" data-swap-id="${s.id}" data-swap-action="reject">❌ Rifiuto</button>
+        </div>
+      `;
+    } else if (isIncoming && s.status === 'pending_approval') {
+      item.innerHTML = `
+        <div>
+          Hai accettato lo scambio con <strong>${escapeHtml(s.requester_name)}</strong> per <strong>${formatDayLabel(s.work_date)}</strong> (${formatSwapSlotLabel(s.slot)})
+          <div class="small-text muted">⏳ In attesa di conferma del Capo / Super</div>
+        </div>
+      `;
+    } else {
+      const statusTxt = s.status === 'pending_colleague'
+        ? `⏳ In attesa risposta di ${escapeHtml(s.target_name)}`
+        : `✅ ${escapeHtml(s.target_name)} ha accettato • ⏳ In attesa conferma Capo / Super`;
+      item.innerHTML = `
+        <div>
+          Hai proposto a <strong>${escapeHtml(s.target_name)}</strong> il turno di <strong>${formatDayLabel(s.work_date)}</strong> (${formatSwapSlotLabel(s.slot)})
+          <div class="small-text muted">${statusTxt}</div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary btn-sm" data-swap-id="${s.id}" data-swap-action="cancel">Annulla</button>
+        </div>
+      `;
+    }
+    list.appendChild(item);
+  }
+}
+
 async function renderEmployeeWeek() {
   const days = TU.getWeekDays(state.empWeekMonday);
   $('emp-week-label').textContent = formatWeekRangeLabel(state.empWeekMonday);
 
-  const [scheduled, notices, coworkers, weekShifts, weekUnavails] = await Promise.all([
+  const [scheduled, notices, coworkers, weekShifts, weekUnavails, mySwaps] = await Promise.all([
     db.getUserScheduledRange(state.user.id, days[0], days[6]),
     db.getNoticesRange(days[0], days[6]),
     db.getCoworkersRange(days[0], days[6]),
     db.getUserShiftsRange(state.user.id, days[0], days[6]),
-    db.getUserUnavailRange(state.user.id, days[0], days[6])
+    db.getUserUnavailRange(state.user.id, days[0], days[6]),
+    db.getMyShiftSwaps(state.user.id)
   ]);
+  renderEmployeeSwapBanner(mySwaps);
+
   const schedMap = new Map(scheduled.map((sc) => [sc.work_date, sc]));
   const shiftMap = new Map(weekShifts.map((s) => [s.work_date, s]));
   const noticeMap = new Map(notices.map((n) => [n.work_date, n.message]));
   const unavailMap = new Map(weekUnavails.map((u) => [u.work_date, u]));
+  const activeSwapDates = new Set(
+    (mySwaps || [])
+      .filter((s) => s.status === 'pending_colleague' || s.status === 'pending_approval')
+      .map((s) => s.work_date)
+  );
   const cowByDate = new Map();
   for (const cw of coworkers) {
     if (cw.user_id === state.user.id) continue;
@@ -873,6 +968,7 @@ async function renderEmployeeWeek() {
     const sc = schedMap.get(iso);
     const sh = shiftMap.get(iso);
     const unav = unavailMap.get(iso);
+    const hasActiveSwap = activeSwapDates.has(iso);
     const noticeMsg = sc ? noticeMap.get(iso) : null; // visibile SOLO se lavora quel giorno!
     if (noticeMsg) visibleNotices.push({ iso, msg: noticeMsg });
 
@@ -880,8 +976,11 @@ async function renderEmployeeWeek() {
     const dt = new Date(y, m - 1, d);
     const dayShort = dt.toLocaleDateString('it-IT', { weekday: 'short' });
 
+    const needsHours = Boolean(sc && !sh && iso < todayISO);
+    const hoursDone = Boolean(sh && iso <= todayISO);
+
     const cell = document.createElement('div');
-    cell.className = `emp-week-cell ${(sc || sh) ? 'working' : ''} ${iso === todayISO ? 'today' : ''}`;
+    cell.className = `emp-week-cell ${(sc || sh) ? 'working' : ''} ${iso === todayISO ? 'today' : ''} ${needsHours ? 'needs-hours' : ''} ${hoursDone ? 'hours-done' : ''}`;
 
     let slotsHtml = unav
       ? '<div class="emp-week-slots"><span class="slot-pill slot-unavail">🚫 Indisp.</span></div>'
@@ -898,7 +997,12 @@ async function renderEmployeeWeek() {
       }
       if (sh) {
         const h = Number(sh.total_hours || 0).toFixed(1);
-        pills.push(`<span class="slot-pill slot-notice">✅ ${h}h</span>`);
+        pills.push(`<div class="week-cell-badge-ok">✅ ${h}h</div>`);
+      } else if (needsHours) {
+        pills.push('<div class="week-cell-badge-warn">⏰ Da inserire</div>');
+      }
+      if (hasActiveSwap) {
+        pills.push('<div class="week-cell-badge-swap">🔄 Scambio</div>');
       }
       if (noticeMsg) {
         pills.push('<span class="slot-pill slot-notice">📢 Avviso</span>');
@@ -1140,18 +1244,43 @@ async function openEmployeeMonthDetailModal(year, monthIndex) {
 // VISTA CAPO (ADMIN)
 // ============================================================================
 async function renderPendingAlerts() {
-  const pending = await db.getPendingExtraShifts();
+  const [pending, pendingSwaps] = await Promise.all([
+    db.getPendingExtraShifts(),
+    db.getPendingApprovalSwaps()
+  ]);
   const card = $('admin-pending-alerts');
   const list = $('pending-alerts-list');
+  const totalCount = pending.length + pendingSwaps.length;
 
-  if (pending.length === 0) {
+  if (totalCount === 0) {
     card.classList.add('hidden');
     return;
   }
 
   card.classList.remove('hidden');
-  $('pending-alert-title').textContent = `🔔 ${pending.length} ${pending.length === 1 ? 'turno' : 'turni'} da confermare (straordinari / modifiche >5gg)`;
+  $('pending-alert-title').textContent = `🔔 ${totalCount} ${totalCount === 1 ? 'richiesta' : 'richieste'} da confermare`;
   list.innerHTML = '';
+
+  // Prima gli scambi turno accettati dai colleghi
+  for (const sw of pendingSwaps) {
+    const item = document.createElement('div');
+    item.className = 'pending-item';
+    item.innerHTML = `
+      <div>
+        <span class="badge badge-open">🔄 Scambio turno</span> ${deptBadge(sw.department)}
+        <strong>${escapeHtml(sw.requester_name)}</strong> ➔ <strong>${escapeHtml(sw.target_name)}</strong>
+        — <strong>${formatDayLabel(sw.work_date)}</strong> (${formatSwapSlotLabel(sw.slot)})
+        <div class="small-text muted">
+          Il collega ha già accettato${sw.note ? ` • 📝 ${escapeHtml(sw.note)}` : ''}
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn btn-approve btn-sm" data-review-swap-id="${sw.id}" data-approve="true">✅ Approva scambio</button>
+        <button type="button" class="btn btn-danger btn-sm" data-review-swap-id="${sw.id}" data-approve="false">❌ Rifiuta</button>
+      </div>
+    `;
+    list.appendChild(item);
+  }
 
   for (const s of pending) {
     const parts = [];
@@ -1184,19 +1313,50 @@ async function renderPendingAlerts() {
 
 async function renderAdminSchedule() {
   const days = TU.getWeekDays(state.admWeekMonday);
+  const todayISO = TU.todayISO();
   const weekLabelText = `Settimana ${formatWeekRangeLabel(state.admWeekMonday)}`;
   $('adm-week-label').textContent = weekLabelText;
   $('print-week-title').textContent = `Vikos Turni — ${weekLabelText}`;
 
-  const [employees, scheduled, notices] = await Promise.all([
+  const todayInWeek = todayISO >= days[0] && todayISO <= days[6];
+  const [employees, scheduled, notices, weekUnavails, todaySchedExtra, todayNoticeExtra] = await Promise.all([
     db.getSchedulableEmployees(),
     db.getAllScheduledRange(days[0], days[6]),
-    db.getNoticesRange(days[0], days[6])
+    db.getNoticesRange(days[0], days[6]),
+    db.getAllUnavailRange(days[0], days[6]),
+    todayInWeek ? Promise.resolve(null) : db.getAllScheduledRange(todayISO, todayISO),
+    todayInWeek ? Promise.resolve(null) : db.getNoticesRange(todayISO, todayISO)
   ]);
+
+  const empById = new Map(employees.map((e) => [e.id, e]));
   const noticeMap = new Map(notices.map((n) => [n.work_date, n.message]));
   const schedMap = new Map();
   for (const sc of scheduled) {
     schedMap.set(`${sc.user_id}_${sc.work_date}`, sc);
+  }
+
+  // 1) Scheda "Oggi al Vikos"
+  const todaySched = todayInWeek ? scheduled.filter((sc) => sc.work_date === todayISO) : (todaySchedExtra || []);
+  const todayNoticeMsg = todayInWeek ? (noticeMap.get(todayISO) || '') : (todayNoticeExtra?.[0]?.message || '');
+  renderAdminTodayOverview(todayISO, employees, todaySched, todayNoticeMsg);
+
+  // 2) Box riepilogo compatto Indisponibilità della settimana
+  const unavBox = $('sched-week-unavails');
+  const activeUnav = (weekUnavails || [])
+    .filter((u) => empById.has(u.user_id) && (u.lunch || u.dinner))
+    .sort((a, b) => a.work_date.localeCompare(b.work_date));
+  if (activeUnav.length === 0) {
+    unavBox.classList.add('hidden');
+    unavBox.innerHTML = '';
+  } else {
+    const pills = activeUnav.map((u) => {
+      const emp = empById.get(u.user_id);
+      const slotTxt = u.lunch && u.dinner ? 'tutto il giorno' : u.lunch ? 'Pranzo' : 'Cena';
+      const reasonTxt = u.reason ? ` — ${escapeHtml(u.reason)}` : '';
+      return `<span class="week-unavail-pill">${escapeHtml(formatShortPersonName(emp.full_name))}: ${formatDayLabel(u.work_date)} (${slotTxt})${reasonTxt}</span>`;
+    }).join('');
+    unavBox.innerHTML = `<strong>🚫 Indisponibilità segnalate questa settimana (${activeUnav.length}):</strong><div class="week-unavails-pills">${pills}</div>`;
+    unavBox.classList.remove('hidden');
   }
 
   const cucinaEmps = employees.filter((e) => e.is_active && e.department === 'cucina');
@@ -1228,6 +1388,52 @@ async function renderAdminSchedule() {
 
   renderDeptScheduleTable('sched-table-cucina', 'sched-stats-cucina', 'cucina', cucinaEmps, days, schedMap, noticeMap);
   renderDeptScheduleTable('sched-table-sala', 'sched-stats-sala', 'sala', salaEmps, days, schedMap, noticeMap);
+}
+
+function renderAdminTodayOverview(todayISO, employees, todayScheduled, todayNoticeMsg) {
+  $('adm-today-title').textContent = `📍 Oggi al Vikos — ${formatDayLabel(todayISO)}`;
+  const noticeEl = $('adm-today-notice');
+  if (todayNoticeMsg) {
+    noticeEl.textContent = `📢 Avviso di oggi: ${todayNoticeMsg}`;
+    noticeEl.classList.remove('hidden');
+  } else {
+    noticeEl.classList.add('hidden');
+  }
+
+  const empById = new Map(employees.map((e) => [e.id, e]));
+  const lunchCucina = [];
+  const lunchSala = [];
+  const dinnerCucina = [];
+  const dinnerSala = [];
+
+  for (const sc of todayScheduled) {
+    const emp = empById.get(sc.user_id);
+    if (!emp || !emp.is_active) continue;
+    const name = escapeHtml(formatShortPersonName(emp.full_name));
+    if (sc.eff_lunch) {
+      const label = `${name} (${TU.formatTimeShort(sc.eff_lunch_start || '10:00')})`;
+      if (emp.department === 'cucina') lunchCucina.push(label);
+      else lunchSala.push(label);
+    }
+    if (sc.eff_dinner) {
+      const label = `${name} (${TU.formatTimeShort(sc.eff_dinner_start || '18:30')})`;
+      if (emp.department === 'cucina') dinnerCucina.push(label);
+      else dinnerSala.push(label);
+    }
+  }
+
+  $('adm-today-grid').innerHTML = `
+    <div class="today-slot-col">
+      <div class="today-slot-title">☀️ Pranzo (${lunchCucina.length + lunchSala.length})</div>
+      <div class="today-slot-line"><strong>👨‍🍳 Cucina:</strong> ${lunchCucina.length ? lunchCucina.join(', ') : '<span class="muted">Nessuno</span>'}</div>
+      <div class="today-slot-line"><strong>🍽️ Sala:</strong> ${lunchSala.length ? lunchSala.join(', ') : '<span class="muted">Nessuno</span>'}</div>
+    </div>
+    <div class="today-slot-col">
+      <div class="today-slot-title">🌙 Cena (${dinnerCucina.length + dinnerSala.length})</div>
+      <div class="today-slot-line"><strong>👨‍🍳 Cucina:</strong> ${dinnerCucina.length ? dinnerCucina.join(', ') : '<span class="muted">Nessuno</span>'}</div>
+      <div class="today-slot-line"><strong>🍽️ Sala:</strong> ${dinnerSala.length ? dinnerSala.join(', ') : '<span class="muted">Nessuno</span>'}</div>
+    </div>
+  `;
 }
 
 function renderDeptScheduleTable(containerId, statsId, deptKey, emps, days, schedMap, noticeMap) {
@@ -2607,8 +2813,24 @@ function bindEvents() {
     await renderAdminEmployees();
   });
 
-  // Admin e Super: Approva / Rifiuta turni straordinari dall'alert in alto
+  // Admin e Super: Approva / Rifiuta turni straordinari o scambi turno dall'alert in alto
   $('pending-alerts-list').addEventListener('click', async (e) => {
+    const swapBtn = e.target.closest('[data-review-swap-id]');
+    if (swapBtn) {
+      const swapId = swapBtn.getAttribute('data-review-swap-id');
+      const approve = swapBtn.getAttribute('data-approve') === 'true';
+      await withLoading(swapBtn, '...', async () => {
+        try {
+          await db.reviewShiftSwap(swapId, approve);
+          showToast(approve ? 'Scambio approvato e calendario aggiornato!' : 'Scambio rifiutato.');
+          await Promise.all([renderPendingAlerts(), renderAdminSchedule()]);
+        } catch (err) {
+          showToast('Errore: ' + err.message);
+        }
+      });
+      return;
+    }
+
     const btn = e.target.closest('[data-review-id]');
     if (!btn) return;
     const shiftId = btn.getAttribute('data-review-id');
@@ -3263,6 +3485,155 @@ function bindEvents() {
     window.open(waUrl, '_blank', 'noopener,noreferrer');
     closeModal('support-modal');
     showToast('Apertura WhatsApp con il messaggio pronto!');
+  });
+
+  // Nascondi / mostra scheda "Oggi al Vikos"
+  $('btn-today-toggle').addEventListener('click', () => {
+    const grid = $('adm-today-grid');
+    const hidden = grid.classList.toggle('hidden');
+    $('btn-today-toggle').textContent = hidden ? 'Mostra' : 'Nascondi';
+  });
+
+  // Modale Profilo (Testo grande A+, Cambio Password, Guida Installazione)
+  $('btn-open-profile').addEventListener('click', () => {
+    if (!state.user) return;
+    const u = state.user;
+    const roleLabel = u.role === 'admin' ? 'Capo / Admin' : u.role === 'super' ? 'Super' : 'Dipendente';
+    $('profile-modal-sub').textContent = `${u.full_name} • ${(u.department || '').toUpperCase()} • ${roleLabel}`;
+    $('chk-large-text').checked = document.documentElement.classList.contains('large-text');
+    $('profile-pass-form').reset();
+    $('prof-pass-error').classList.add('hidden');
+    openModal('profile-modal');
+  });
+
+  $('chk-large-text').addEventListener('change', (e) => {
+    const on = e.target.checked;
+    document.documentElement.classList.toggle('large-text', on);
+    localStorage.setItem('vikos_large_text', on ? '1' : '0');
+    syncColumnTop();
+    showToast(on ? 'Testo grande attivato!' : 'Testo normale ripristinato.');
+  });
+
+  $('profile-pass-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('prof-pass-error');
+    errEl.classList.add('hidden');
+    const p1 = $('prof-new-pass').value;
+    const p2 = $('prof-confirm-pass').value;
+    if (p1 !== p2) {
+      errEl.textContent = 'Le due password non coincidono.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    await withLoading($('btn-prof-save-pass'), 'Salvataggio...', async () => {
+      try {
+        await db.updatePassword(p1);
+        $('profile-pass-form').reset();
+        showToast('Password aggiornata con successo!');
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    });
+  });
+
+  $('btn-pwa-install').addEventListener('click', async () => {
+    if (!state.deferredInstallPrompt) return;
+    state.deferredInstallPrompt.prompt();
+    const res = await state.deferredInstallPrompt.userChoice.catch(() => null);
+    if (res && res.outcome === 'accepted') {
+      $('btn-pwa-install').classList.add('hidden');
+      state.deferredInstallPrompt = null;
+    }
+  });
+
+  // Dipendente: Proponi Scambio Turno dalla Hero Card
+  $('btn-hero-swap').addEventListener('click', async () => {
+    const ctx = state.todayContext;
+    if (!ctx || !ctx.sched || ctx.dateISO <= TU.todayISO()) return;
+    state.swapTargetCtx = ctx;
+    $('swap-modal-title').textContent = `🔄 Scambio turno — ${formatDayLabel(ctx.dateISO)}`;
+    $('swap-error').classList.add('hidden');
+    $('swap-note').value = '';
+
+    const slotSel = $('swap-slot');
+    const slotOpts = [];
+    if (ctx.sched.lunch && ctx.sched.dinner) {
+      slotOpts.push('<option value="both">☀️ Pranzo + 🌙 Cena (tutto il giorno)</option>');
+      slotOpts.push('<option value="lunch">☀️ Solo Pranzo</option>');
+      slotOpts.push('<option value="dinner">🌙 Solo Cena</option>');
+    } else if (ctx.sched.lunch) {
+      slotOpts.push('<option value="lunch">☀️ Pranzo</option>');
+    } else if (ctx.sched.dinner) {
+      slotOpts.push('<option value="dinner">🌙 Cena</option>');
+    }
+    slotSel.innerHTML = slotOpts.join('');
+
+    const targetSel = $('swap-target');
+    targetSel.innerHTML = '<option value="">Caricamento colleghi...</option>';
+    openModal('swap-modal');
+    try {
+      const colleagues = await db.getSameDeptColleagues(state.user.id);
+      if (colleagues.length === 0) {
+        targetSel.innerHTML = '<option value="">Nessun collega attivo nel tuo reparto</option>';
+      } else {
+        targetSel.innerHTML = colleagues
+          .map((c) => `<option value="${c.id}">${escapeHtml(c.full_name)}</option>`)
+          .join('');
+      }
+    } catch (err) {
+      targetSel.innerHTML = '<option value="">Errore caricamento colleghi</option>';
+    }
+  });
+
+  $('swap-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('swap-error');
+    errEl.classList.add('hidden');
+    const ctx = state.swapTargetCtx;
+    const targetId = $('swap-target').value;
+    if (!ctx || !targetId) {
+      errEl.textContent = 'Seleziona un collega a cui proporre lo scambio.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    await withLoading($('btn-save-swap'), 'Invio...', async () => {
+      try {
+        await db.createShiftSwap({
+          requesterId: state.user.id,
+          targetId,
+          workDate: ctx.dateISO,
+          slot: $('swap-slot').value,
+          note: $('swap-note').value
+        });
+        closeModal('swap-modal');
+        showToast('Proposta di scambio inviata al collega!');
+        await renderEmployeeWeek();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    });
+  });
+
+  // Dipendente: Accetta / Rifiuta / Annulla scambio turno dal banner in alto
+  $('emp-swap-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-swap-action]');
+    if (!btn) return;
+    const swapId = btn.getAttribute('data-swap-id');
+    const action = btn.getAttribute('data-swap-action');
+    await withLoading(btn, '...', async () => {
+      try {
+        await db.respondShiftSwap(swapId, action);
+        if (action === 'accept') showToast('Scambio accettato! Ora attende conferma del Capo.');
+        else if (action === 'reject') showToast('Scambio rifiutato.');
+        else showToast('Richiesta di scambio annullata.');
+        await renderEmployeeWeek();
+        if (state.user.role === 'super') await renderPendingAlerts();
+      } catch (err) {
+        showToast('Errore: ' + err.message);
+      }
+    });
   });
 
   // Chiusura modali (bottone X, Annulla o click sullo sfondo)

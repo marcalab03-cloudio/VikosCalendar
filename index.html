@@ -152,7 +152,8 @@
           </div>
         </div>
         <div class="topbar-right">
-          <button id="btn-logout" class="btn btn-ghost">Esci</button>
+          <button id="btn-open-profile" type="button" class="btn btn-ghost" title="Profilo, password e testo grande">👤 Profilo</button>
+          <button id="btn-logout" type="button" class="btn btn-ghost">Esci</button>
         </div>
       </header>
     </div>
@@ -171,6 +172,12 @@
       <section id="emp-missing-shifts-banner" class="missing-shifts-banner hidden">
         <div id="emp-missing-shifts-text"></div>
         <div id="emp-missing-shifts-btns" class="btn-row"></div>
+      </section>
+
+      <!-- Richieste di scambio turno in entrata / uscita -->
+      <section id="emp-swap-banner" class="swap-banner hidden">
+        <div class="swap-banner-header"><strong>🔄 Scambi turno</strong></div>
+        <div id="emp-swap-list" class="pending-alerts-list"></div>
       </section>
 
       <!-- Navigazione dipendente (Pianifica Turni visibile solo ai Super) -->
@@ -202,6 +209,7 @@
         </div>
         <button type="button" id="btn-hero-extra" class="btn btn-hero-extra btn-full hidden">⚡ Hai lavorato anche a Cena?</button>
         <button type="button" id="btn-hero-unavail" class="btn btn-hero-unavail btn-full hidden">🚫 Segnala indisponibilità</button>
+        <button type="button" id="btn-hero-swap" class="btn btn-hero-swap btn-full hidden">🔄 Proponi scambio turno</button>
         <div class="today-hero-hint">💡 Swipe ⬆️⬇️ ultimi 7 turni • ➡️ orari • ⬅️ avvisi</div>
       </section>
 
@@ -304,6 +312,18 @@
 
       <!-- TAB 0: PIANIFICAZIONE TURNI SETTIMANALI -->
       <section id="admin-schedule-tab" class="hidden">
+        <!-- Riepilogo immediato di chi lavora OGGI al ristorante -->
+        <div id="adm-today-card" class="card today-overview-card no-print">
+          <div class="today-overview-head">
+            <div>
+              <strong id="adm-today-title">📍 Oggi al Vikos</strong>
+              <div id="adm-today-notice" class="muted small-text hidden"></div>
+            </div>
+            <button type="button" id="btn-today-toggle" class="btn btn-secondary btn-sm">Nascondi</button>
+          </div>
+          <div id="adm-today-grid" class="today-overview-grid"></div>
+        </div>
+
         <div class="month-bar no-print">
           <button id="adm-prev-week" class="btn btn-icon" aria-label="Settimana precedente">◀</button>
           <div style="text-align:center;">
@@ -329,6 +349,9 @@
             <button type="button" id="btn-publish-week" class="btn btn-approve btn-sm">📢 Pubblica turni ai dipendenti</button>
           </div>
         </div>
+
+        <!-- Riepilogo compatto indisponibilità della settimana -->
+        <div id="sched-week-unavails" class="week-unavails-box no-print hidden"></div>
 
         <!-- Sezione CUCINA -->
         <div class="card sched-section-card">
@@ -875,6 +898,104 @@
           <div class="spacer"></div>
           <button type="button" class="btn btn-secondary" data-close-modal="support-modal">Annulla</button>
           <button type="submit" class="btn btn-whatsapp">💬 Invia su WhatsApp</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE: PROFILO UTENTE (Password, Testo Grande A+, Guida Installa)     -->
+  <!-- ====================================================================== -->
+  <div id="profile-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h3>👤 Il mio profilo</h3>
+          <div id="profile-modal-sub" class="muted small-text"></div>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="profile-modal">&times;</button>
+      </div>
+
+      <div class="stack">
+        <!-- Accessibilità: Testo grande A+ -->
+        <div class="profile-box">
+          <div class="profile-row">
+            <div>
+              <strong>🔠 Testo grande (A+)</strong>
+              <div class="muted small-text">Ingrandisce scritte e pulsanti su questo dispositivo</div>
+            </div>
+            <label class="switch-inline">
+              <input type="checkbox" id="chk-large-text" />
+              <span>Attivo</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Cambio password autonomo -->
+        <form id="profile-pass-form" class="profile-box stack">
+          <strong>🔑 Cambia password</strong>
+          <label class="field">
+            <span>Nuova password (min. 6 caratteri)</span>
+            <input type="password" id="prof-new-pass" required minlength="6" autocomplete="new-password" />
+          </label>
+          <label class="field">
+            <span>Conferma nuova password</span>
+            <input type="password" id="prof-confirm-pass" required minlength="6" autocomplete="new-password" />
+          </label>
+          <p id="prof-pass-error" class="error-msg hidden"></p>
+          <button type="submit" id="btn-prof-save-pass" class="btn btn-primary btn-sm">Salva nuova password</button>
+        </form>
+
+        <!-- Guida installazione app su telefono -->
+        <div class="profile-box stack">
+          <strong>📲 Installa Vikos Turni sul telefono</strong>
+          <button type="button" id="btn-pwa-install" class="btn btn-approve btn-sm hidden">⬇️ Installa subito sul dispositivo</button>
+          <div class="small-text muted" style="line-height:1.5;">
+            • <strong>iPhone (Safari):</strong> tocca l'icona <strong>Condividi ⬆️</strong> in basso e poi <strong>"Aggiungi alla schermata Home"</strong>.<br/>
+            • <strong>Android (Chrome):</strong> tocca i <strong>3 puntini ⋮</strong> in alto a destra e poi <strong>"Installa app"</strong> o <strong>"Aggiungi a schermata Home"</strong>.
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions" style="margin-top:14px;">
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-secondary" data-close-modal="profile-modal">Chiudi</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE: PROPONI SCAMBIO TURNO (SHIFT SWAP)                             -->
+  <!-- ====================================================================== -->
+  <div id="swap-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h3 id="swap-modal-title">🔄 Proponi scambio turno</h3>
+          <div class="muted small-text">Il collega dovrà accettare e poi il Capo/Super confermerà</div>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="swap-modal">&times;</button>
+      </div>
+      <form id="swap-form" class="stack">
+        <label class="field">
+          <span>Quale turno vuoi cedere?</span>
+          <select id="swap-slot"></select>
+        </label>
+        <label class="field">
+          <span>A quale collega del tuo reparto lo proponi?</span>
+          <select id="swap-target" required></select>
+        </label>
+        <label class="field">
+          <span>Nota (opzionale)</span>
+          <input type="text" id="swap-note" placeholder="Es. Ho un esame, poi ti ricambio settimana prossima" />
+        </label>
+        <p id="swap-error" class="error-msg hidden"></p>
+        <div class="modal-actions">
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary" data-close-modal="swap-modal">Annulla</button>
+          <button type="submit" id="btn-save-swap" class="btn btn-primary">Invia proposta</button>
         </div>
       </form>
     </div>

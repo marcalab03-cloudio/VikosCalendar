@@ -900,6 +900,154 @@ class DemoDataService {
     }
     this._save(db);
   }
+
+  // --- Scambio turni tra colleghi (Demo) ---
+  async getSameDeptColleagues(userId) {
+    const db = this._load();
+    const me = db.users.find((u) => u.id === userId);
+    if (!me) return [];
+    return db.users
+      .filter((u) => u.is_active && u.role !== 'admin' && u.department === me.department && u.id !== userId)
+      .map((u) => ({ id: u.id, full_name: u.full_name, department: u.department }))
+      .sort((a, b) => a.full_name.localeCompare(b.full_name, 'it'));
+  }
+
+  async getMyShiftSwaps(userId) {
+    const db = this._load();
+    const swaps = db.shift_swaps || [];
+    const byId = new Map(db.users.map((u) => [u.id, u]));
+    return swaps
+      .filter((s) => s.requester_id === userId || s.target_id === userId)
+      .map((s) => ({
+        ...s,
+        requester_name: byId.get(s.requester_id)?.full_name || 'Collega',
+        target_name: byId.get(s.target_id)?.full_name || 'Collega',
+        department: byId.get(s.requester_id)?.department || 'sala'
+      }))
+      .sort((a, b) => a.work_date.localeCompare(b.work_date));
+  }
+
+  async getPendingApprovalSwaps() {
+    const db = this._load();
+    const me = db.users.find((u) => u.id === db.sessionUserId);
+    const swaps = db.shift_swaps || [];
+    const byId = new Map(db.users.map((u) => [u.id, u]));
+    return swaps
+      .filter((s) => {
+        if (s.status !== 'pending_approval') return false;
+        if (me && me.role === 'super' && (s.requester_id === me.id || s.target_id === me.id)) return false;
+        return true;
+      })
+      .map((s) => ({
+        ...s,
+        requester_name: byId.get(s.requester_id)?.full_name || 'Collega',
+        target_name: byId.get(s.target_id)?.full_name || 'Collega',
+        department: byId.get(s.requester_id)?.department || 'sala'
+      }))
+      .sort((a, b) => a.work_date.localeCompare(b.work_date));
+  }
+
+  async createShiftSwap({ requesterId, targetId, workDate, slot, note }) {
+    if (!targetId || targetId === requesterId) throw new Error('Seleziona un collega valido.');
+    if (workDate <= window.TimeUtils.todayISO()) throw new Error('Puoi proporre uno scambio solo per turni futuri.');
+    const db = this._load();
+    db.shift_swaps = db.shift_swaps || [];
+    const dup = db.shift_swaps.find((s) =>
+      s.requester_id === requesterId && s.work_date === workDate && ['pending_colleague', 'pending_approval'].includes(s.status)
+    );
+    if (dup) throw new Error('Hai già una richiesta di scambio attiva per questo giorno.');
+    const item = {
+      id: 'swap-' + Date.now(),
+      work_date: workDate,
+      slot,
+      requester_id: requesterId,
+      target_id: targetId,
+      status: 'pending_colleague',
+      note: (note || '').trim(),
+      created_at: new Date().toISOString()
+    };
+    db.shift_swaps.push(item);
+    this._save(db);
+    return item;
+  }
+
+  async respondShiftSwap(swapId, action) {
+    // action: 'accept' | 'reject' | 'cancel'
+    const db = this._load();
+    db.shift_swaps = db.shift_swaps || [];
+    const s = db.shift_swaps.find((x) => x.id === swapId);
+    if (!s) throw new Error('Richiesta non trovata.');
+    if (action === 'accept') s.status = 'pending_approval';
+    else if (action === 'reject') s.status = 'rejected';
+    else if (action === 'cancel') s.status = 'cancelled';
+    this._save(db);
+  }
+
+  async reviewShiftSwap(swapId, approve) {
+    const db = this._load();
+    db.shift_swaps = db.shift_swaps || [];
+    const me = db.users.find((u) => u.id === db.sessionUserId);
+    const s = db.shift_swaps.find((x) => x.id === swapId);
+    if (!s || s.status !== 'pending_approval') throw new Error('Richiesta non più in attesa.');
+    if (me && me.role === 'super' && (s.requester_id === me.id || s.target_id === me.id)) {
+      throw new Error('Non puoi approvare uno scambio che ti riguarda.');
+    }
+    if (!approve) {
+      s.status = 'rejected';
+      this._save(db);
+      return;
+    }
+
+    const moveLunch = s.slot === 'lunch' || s.slot === 'both';
+    const moveDinner = s.slot === 'dinner' || s.slot === 'both';
+    db.scheduled_shifts = db.scheduled_shifts || [];
+
+    const reqIdx = db.scheduled_shifts.findIndex((sc) => sc.user_id === s.requester_id && sc.work_date === s.work_date);
+    const reqSc = reqIdx >= 0 ? db.scheduled_shifts[reqIdx] : null;
+    const reqLunchStart = reqSc?.lunch_start || null;
+    const reqDinnerStart = reqSc?.dinner_start || null;
+
+    if (reqSc) {
+      const nextL = Boolean(reqSc.lunch) && !moveLunch;
+      const nextD = Boolean(reqSc.dinner) && !moveDinner;
+      if (!nextL && !nextD) {
+        db.scheduled_shifts.splice(reqIdx, 1);
+      } else {
+        reqSc.lunch = nextL;
+        reqSc.lunch_start = nextL ? reqSc.lunch_start : null;
+        reqSc.dinner = nextD;
+        reqSc.dinner_start = nextD ? reqSc.dinner_start : null;
+        reqSc.is_published = true;
+        reqSc.has_draft = false;
+      }
+    }
+
+    const tgtIdx = db.scheduled_shifts.findIndex((sc) => sc.user_id === s.target_id && sc.work_date === s.work_date);
+    if (tgtIdx >= 0) {
+      const tgt = db.scheduled_shifts[tgtIdx];
+      tgt.lunch = Boolean(tgt.lunch) || moveLunch;
+      if (moveLunch && reqLunchStart) tgt.lunch_start = reqLunchStart;
+      tgt.dinner = Boolean(tgt.dinner) || moveDinner;
+      if (moveDinner && reqDinnerStart) tgt.dinner_start = reqDinnerStart;
+      tgt.is_published = true;
+      tgt.has_draft = false;
+    } else {
+      db.scheduled_shifts.push({
+        id: 'sc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        user_id: s.target_id,
+        work_date: s.work_date,
+        lunch: moveLunch,
+        lunch_start: moveLunch ? reqLunchStart : null,
+        dinner: moveDinner,
+        dinner_start: moveDinner ? reqDinnerStart : null,
+        is_published: true,
+        has_draft: false
+      });
+    }
+
+    s.status = 'approved';
+    this._save(db);
+  }
 }
 
 // ============================================================================
@@ -1479,6 +1627,59 @@ class SupabaseDataService {
         reason: (reason || '').trim(),
         updated_at: new Date().toISOString()
       }, { onConflict: 'user_id,work_date' });
+    if (error) throw new Error(error.message);
+  }
+
+  // --- Scambio turni tra colleghi (Supabase) ---
+  async getSameDeptColleagues() {
+    const { data, error } = await this.client.rpc('get_same_dept_colleagues');
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async getMyShiftSwaps() {
+    const { data, error } = await this.client.rpc('get_my_shift_swaps');
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async getPendingApprovalSwaps() {
+    const { data, error } = await this.client.rpc('get_pending_approval_swaps');
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async createShiftSwap({ requesterId, targetId, workDate, slot, note }) {
+    const { data, error } = await this.client
+      .from('shift_swaps')
+      .insert({
+        requester_id: requesterId,
+        target_id: targetId,
+        work_date: workDate,
+        slot,
+        status: 'pending_colleague',
+        note: (note || '').trim()
+      })
+      .select()
+      .single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async respondShiftSwap(swapId, action) {
+    const nextStatus = action === 'accept' ? 'pending_approval' : action === 'reject' ? 'rejected' : 'cancelled';
+    const { error } = await this.client
+      .from('shift_swaps')
+      .update({ status: nextStatus, updated_at: new Date().toISOString() })
+      .eq('id', swapId);
+    if (error) throw new Error(error.message);
+  }
+
+  async reviewShiftSwap(swapId, approve) {
+    const { error } = await this.client.rpc('review_shift_swap', {
+      p_swap_id: swapId,
+      p_approve: Boolean(approve)
+    });
     if (error) throw new Error(error.message);
   }
 }
