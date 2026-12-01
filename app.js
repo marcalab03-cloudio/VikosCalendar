@@ -3527,18 +3527,24 @@ function bindEvents() {
     $('btn-today-toggle').textContent = hidden ? 'Mostra' : 'Nascondi';
   });
 
-  // Helper: cambio tab dentro modale Profilo & Impostazioni
+  // Helper: mostra solo la sezione scelta dal menu laterale (senza tab duplicati)
+  const PROFILE_SECTION_TITLES = {
+    account: '👤 Il mio account',
+    settings: '🎨 Impostazioni',
+    security: '🔒 Sicurezza',
+    app: '📲 App & Installazione'
+  };
+
   function switchProfileTab(tabKey) {
-    document.querySelectorAll('[data-prof-tab]').forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-prof-tab') === tabKey);
-    });
+    $('profile-modal-title').textContent = PROFILE_SECTION_TITLES[tabKey] || '👤 Il mio account';
     ['account', 'settings', 'security', 'app'].forEach((k) => {
       $(`prof-pane-${k}`).classList.toggle('hidden', k !== tabKey);
     });
   }
 
-  document.querySelectorAll('[data-prof-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => switchProfileTab(btn.getAttribute('data-prof-tab')));
+  $('btn-prof-back-menu').addEventListener('click', () => {
+    closeModal('profile-modal');
+    $('app-drawer').classList.remove('hidden');
   });
 
   // Helper: cambio guida installazione iPhone vs Android

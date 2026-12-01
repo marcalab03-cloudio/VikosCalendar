@@ -962,18 +962,10 @@
     <div class="modal-box modal-box-lg">
       <div class="modal-header">
         <div>
-          <h3>⚙️ Profilo & Impostazioni</h3>
+          <h3 id="profile-modal-title">👤 Il mio account</h3>
           <div id="profile-modal-sub" class="muted small-text"></div>
         </div>
         <button type="button" class="btn-close" data-close-modal="profile-modal">&times;</button>
-      </div>
-
-      <!-- Tab Sezioni Profilo -->
-      <div class="profile-tabs" role="tablist">
-        <button type="button" class="profile-tab active" data-prof-tab="account">👤 Account</button>
-        <button type="button" class="profile-tab" data-prof-tab="settings">🎨 Impostazioni</button>
-        <button type="button" class="profile-tab" data-prof-tab="security">🔒 Sicurezza</button>
-        <button type="button" class="profile-tab" data-prof-tab="app">📲 App & Aiuto</button>
       </div>
 
       <!-- SEZIONE 1: ACCOUNT -->
@@ -1225,8 +1217,9 @@
       </div>
 
       <div class="modal-actions" style="margin-top:14px;">
+        <button type="button" id="btn-prof-back-menu" class="btn btn-secondary">← Menu</button>
         <div class="spacer"></div>
-        <button type="button" class="btn btn-secondary" data-close-modal="profile-modal">Chiudi</button>
+        <button type="button" class="btn btn-primary" data-close-modal="profile-modal">Chiudi</button>
       </div>
     </div>
   </div>
