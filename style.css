@@ -1068,26 +1068,99 @@ body {
 }
 
 .emp-week-cell {
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
   padding: 10px 6px;
   text-align: center;
-  background: #f8fafc;
+  background: var(--surface);
   display: flex;
   flex-direction: column;
   gap: 5px;
   align-items: center;
-  min-height: 92px;
+  min-height: 96px;
+  transition: transform 0.1s ease, border-color 0.15s ease;
 }
 
+/* 1. Riposo (neutro e discreto, così i turni risaltano subito) */
+.emp-week-cell.is-off {
+  background: #f4f2f3;
+  border-color: #e4dde0;
+  opacity: 0.78;
+}
+
+/* 2. Turno futuro in programma (pulito con accento amaranto) */
 .emp-week-cell.working {
-  background: var(--primary-soft);
+  background: var(--surface);
   border-color: var(--primary-soft-border);
 }
 
-.emp-week-cell.today {
-  box-shadow: 0 0 0 2px var(--primary);
+/* 3. Turno completato: ore già inserite -> VERDE */
+.emp-week-cell.hours-done {
+  background: #f0fdf4;
+  border-color: #22c55e;
 }
+
+/* 4. Turno passato senza ore -> GIALLO / AMBRA */
+.emp-week-cell.needs-hours {
+  background: #fffbeb;
+  border-color: #f59e0b;
+}
+
+/* 5. Indisponibilità segnalata -> ROSSO TENUE */
+.emp-week-cell.is-unavail {
+  background: #fef2f2;
+  border-color: #f87171;
+}
+
+/* Evidenziazione "OGGI" (bordo amaranto ben visibile + badge OGGI) */
+.emp-week-cell.today {
+  box-shadow: 0 0 0 2.5px var(--primary);
+  opacity: 1;
+}
+
+.week-today-tag {
+  display: inline-block;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 0.62rem;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 999px;
+  vertical-align: middle;
+  letter-spacing: 0.4px;
+}
+
+/* Legenda compatta sotto la griglia */
+.week-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 14px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.week-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.leg-dot {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  border: 1.5px solid transparent;
+}
+.leg-done { background: #dcfce7; border-color: #22c55e; }
+.leg-warn { background: #fef3c7; border-color: #f59e0b; }
+.leg-planned { background: #ffffff; border-color: var(--primary); }
+.leg-unavail { background: #fee2e2; border-color: #ef4444; }
+.leg-off { background: #e5e7eb; border-color: #9ca3af; }
 
 .emp-week-day {
   font-weight: 700;
@@ -1479,9 +1552,9 @@ body {
 }
 
 .slot-notice {
-  background: #fef3c7;
-  color: #92400e;
-  border: 1px solid #f59e0b;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #93c5fd;
 }
 
 .stack-lg {
@@ -2041,16 +2114,7 @@ body {
   background: rgba(255, 255, 255, 0.34);
 }
 
-/* Indicatori stato nella griglia settimanale dipendente */
-.emp-week-cell.needs-hours {
-  border-color: #f59e0b;
-  background: #fffbeb;
-}
-
-.emp-week-cell.hours-done {
-  border-color: #86efac;
-}
-
+/* Indicatori testo dentro la griglia settimanale dipendente */
 .week-cell-badge-warn {
   color: #b45309;
   font-weight: 700;
@@ -2452,7 +2516,6 @@ html.dark-theme .badge-warn,
 html.dark-theme .badge-pending,
 html.dark-theme .badge-super,
 html.dark-theme .slot-lunch,
-html.dark-theme .slot-notice,
 html.dark-theme .sched-pill-lunch,
 html.dark-theme .sched-toggle.active-lunch,
 html.dark-theme .sched-stat-chip.warn-zero-off {
@@ -2504,9 +2567,45 @@ html.dark-theme .pending-alert-header {
   color: #fcd34d;
 }
 
+html.dark-theme .emp-week-cell.is-off {
+  background: #171316;
+  border-color: #2c2329;
+  opacity: 0.72;
+}
+
+html.dark-theme .emp-week-cell.working {
+  background: #241b22;
+  border-color: #6b3347;
+}
+
+html.dark-theme .emp-week-cell.hours-done {
+  background: #132a1f;
+  border-color: #22c55e;
+}
+
 html.dark-theme .emp-week-cell.needs-hours {
-  background: #2f2311;
-  border-color: #b45309;
+  background: #332510;
+  border-color: #f59e0b;
+}
+
+html.dark-theme .emp-week-cell.is-unavail {
+  background: #38171c;
+  border-color: #ef4444;
+}
+
+html.dark-theme .slot-notice {
+  background: #17253d;
+  color: #93c5fd;
+  border-color: #3b82f6;
+}
+
+html.dark-theme .leg-planned {
+  background: #241b22;
+  border-color: var(--primary);
+}
+html.dark-theme .leg-off {
+  background: #2a2429;
+  border-color: #52454e;
 }
 
 html.dark-theme .week-cell-badge-warn { color: #fbbf24; }

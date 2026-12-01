@@ -1011,9 +1011,21 @@ async function renderEmployeeWeek() {
 
     const needsHours = Boolean(sc && !sh && iso < todayISO);
     const hoursDone = Boolean(sh && iso <= todayISO);
+    const isOff = !sc && !sh && !unav;
+    const isUnavailOnly = !sc && !sh && Boolean(unav);
+
+    const stateClass = hoursDone
+      ? 'hours-done'
+      : needsHours
+        ? 'needs-hours'
+        : isUnavailOnly
+          ? 'is-unavail'
+          : (sc || sh)
+            ? 'working'
+            : 'is-off';
 
     const cell = document.createElement('div');
-    cell.className = `emp-week-cell ${(sc || sh) ? 'working' : ''} ${iso === todayISO ? 'today' : ''} ${needsHours ? 'needs-hours' : ''} ${hoursDone ? 'hours-done' : ''}`;
+    cell.className = `emp-week-cell ${stateClass} ${iso === todayISO ? 'today' : ''}`;
 
     let slotsHtml = unav
       ? '<div class="emp-week-slots"><span class="slot-pill slot-unavail">🚫 Indisp.</span></div>'
@@ -1057,8 +1069,9 @@ async function renderEmployeeWeek() {
       ? `<div class="week-coworkers">👥 ${escapeHtml(dayCows.join(', '))}</div>`
       : '';
 
+    const todayPill = iso === todayISO ? '<span class="week-today-tag">OGGI</span>' : '';
     cell.innerHTML = `
-      <div class="emp-week-day">${dayShort}</div>
+      <div class="emp-week-day">${dayShort} ${todayPill}</div>
       <div class="emp-week-date">${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}</div>
       ${slotsHtml}
       ${cowHtml}
