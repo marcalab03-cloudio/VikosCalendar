@@ -1195,30 +1195,111 @@
         </form>
       </div>
 
-      <!-- SEZIONE 3: SICUREZZA -->
+      <!-- SEZIONE 3: SICUREZZA (Password blindata, Cambio Email, PIN 4 cifre, Inattività, Audit Log) -->
       <div id="prof-pane-security" class="profile-pane stack hidden">
+        <!-- 1. Blocco rapido PIN + Inattività -->
+        <div class="profile-box stack">
+          <div>
+            <strong>🔢 Blocco rapido (PIN 4 cifre) &amp; Inattività</strong>
+            <div class="muted small-text">Protegge paghe e dati se lasci il telefono o il PC incustodito al locale</div>
+          </div>
+
+          <label class="field">
+            <span>⏱️ Blocca automaticamente dopo inattività</span>
+            <select id="sel-idle-timeout">
+              <option value="0">Mai</option>
+              <option value="5">Dopo 5 minuti</option>
+              <option value="15">Dopo 15 minuti</option>
+              <option value="30">Dopo 30 minuti</option>
+            </select>
+          </label>
+
+          <div class="settings-divider"></div>
+
+          <div id="pin-status-row" class="profile-row">
+            <div>
+              <strong>PIN su questo dispositivo</strong>
+              <div id="pin-status-text" class="muted small-text">Nessun PIN impostato</div>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="btn-lock-now" class="btn btn-secondary btn-sm hidden">🔒 Blocca ora</button>
+              <button type="button" id="btn-remove-pin" class="btn btn-danger btn-sm hidden">Rimuovi</button>
+            </div>
+          </div>
+
+          <form id="pin-setup-form" class="pin-setup-row">
+            <input type="password" id="pin-new-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="PIN 4 cifre" autocomplete="off" />
+            <input type="password" id="pin-confirm-input" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="Conferma PIN" autocomplete="off" />
+            <button type="submit" id="btn-save-pin" class="btn btn-primary btn-sm">Salva PIN</button>
+          </form>
+          <p id="pin-setup-error" class="error-msg hidden"></p>
+        </div>
+
+        <!-- 2. Cambio password blindato -->
         <form id="profile-pass-form" class="profile-box stack">
           <strong>🔑 Cambia password</strong>
           <label class="field">
+            <span>Password attuale</span>
+            <div class="pw-input-wrap">
+              <input type="password" id="prof-curr-pass" required autocomplete="current-password" />
+              <button type="button" class="pw-eye-btn" data-toggle-pw="prof-curr-pass" aria-label="Mostra password">👁️</button>
+            </div>
+          </label>
+          <label class="field">
             <span>Nuova password (min. 6 caratteri)</span>
-            <input type="password" id="prof-new-pass" required minlength="6" autocomplete="new-password" />
+            <div class="pw-input-wrap">
+              <input type="password" id="prof-new-pass" required minlength="6" autocomplete="new-password" />
+              <button type="button" class="pw-eye-btn" data-toggle-pw="prof-new-pass" aria-label="Mostra password">👁️</button>
+            </div>
+            <div class="pw-strength-wrap">
+              <div class="pw-strength-track"><div id="pw-strength-fill" class="pw-strength-fill"></div></div>
+              <span id="pw-strength-label" class="small-text muted"></span>
+            </div>
           </label>
           <label class="field">
             <span>Conferma nuova password</span>
-            <input type="password" id="prof-confirm-pass" required minlength="6" autocomplete="new-password" />
+            <div class="pw-input-wrap">
+              <input type="password" id="prof-confirm-pass" required minlength="6" autocomplete="new-password" />
+              <button type="button" class="pw-eye-btn" data-toggle-pw="prof-confirm-pass" aria-label="Mostra password">👁️</button>
+            </div>
           </label>
           <p id="prof-pass-error" class="error-msg hidden"></p>
           <button type="submit" id="btn-prof-save-pass" class="btn btn-primary btn-sm">Salva nuova password</button>
         </form>
 
+        <!-- 3. Cambio Email -->
+        <form id="profile-email-form" class="profile-box stack">
+          <strong>✉️ Cambia email dell'account</strong>
+          <div class="muted small-text">Email attuale: <strong id="prof-curr-email">—</strong></div>
+          <label class="field">
+            <span>Nuovo indirizzo email</span>
+            <input type="email" id="prof-new-email" required placeholder="nuova@email.it" autocomplete="email" />
+          </label>
+          <p id="prof-email-error" class="error-msg hidden"></p>
+          <p id="prof-email-success" class="success-msg hidden"></p>
+          <button type="submit" id="btn-prof-save-email" class="btn btn-secondary btn-sm">Aggiorna email</button>
+        </form>
+
+        <!-- 4. Sessione & Disconnessione globale -->
         <div class="profile-box stack">
-          <div class="profile-row">
-            <div>
-              <strong>📡 Stato connessione</strong>
-              <div id="prof-conn-status" class="muted small-text">—</div>
-            </div>
+          <div>
+            <strong>📡 Stato connessione &amp; sessione</strong>
+            <div id="prof-conn-status" class="muted small-text">—</div>
+            <div id="prof-last-login" class="muted small-text"></div>
           </div>
           <button type="button" id="btn-logout-all" class="btn btn-danger btn-sm">🚪 Disconnetti da tutti i dispositivi</button>
+        </div>
+
+        <!-- 5. Registro attività sensibili (SOLO Capo / Admin) -->
+        <div id="prof-audit-box" class="profile-box stack hidden">
+          <div class="profile-row">
+            <div>
+              <strong>📜 Registro attività sensibili (solo Capo)</strong>
+              <div class="muted small-text">Ultime modifiche a paghe, pagamenti, account e orari</div>
+            </div>
+            <button type="button" id="btn-refresh-audit" class="btn btn-secondary btn-xs">🔄</button>
+          </div>
+          <div id="prof-audit-list" class="audit-list"></div>
         </div>
       </div>
 
@@ -1429,6 +1510,41 @@
       <button type="button" id="btn-apply-update" class="btn btn-primary btn-full update-cta-btn">🔄 Aggiorna adesso</button>
       <button type="button" id="btn-defer-update" class="btn-link-muted" style="margin-top:12px;font-size:0.8rem;opacity:0.75;">
         Rimanda un attimo (sto finendo di scrivere)
+      </button>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- SCHERMATA BLOCCO RAPIDO PIN (4 CIFRE)                                  -->
+  <!-- ====================================================================== -->
+  <div id="pin-lock-overlay" class="pin-overlay hidden no-print" role="dialog" aria-modal="true" aria-label="Sblocca con PIN">
+    <div class="pin-card">
+      <img src="./icon.svg" alt="" class="pin-logo" />
+      <h3 style="margin:6px 0 2px;">🔒 Vikos Turni bloccata</h3>
+      <div id="pin-lock-user" class="small-text" style="opacity:0.85;">Inserisci il tuo PIN a 4 cifre</div>
+      <div id="pin-dots" class="pin-dots" aria-hidden="true">
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+        <span class="pin-dot"></span>
+      </div>
+      <div id="pin-lock-error" class="pin-error hidden">PIN errato, riprova</div>
+      <div class="pin-keypad">
+        <button type="button" class="pin-key" data-pin-digit="1">1</button>
+        <button type="button" class="pin-key" data-pin-digit="2">2</button>
+        <button type="button" class="pin-key" data-pin-digit="3">3</button>
+        <button type="button" class="pin-key" data-pin-digit="4">4</button>
+        <button type="button" class="pin-key" data-pin-digit="5">5</button>
+        <button type="button" class="pin-key" data-pin-digit="6">6</button>
+        <button type="button" class="pin-key" data-pin-digit="7">7</button>
+        <button type="button" class="pin-key" data-pin-digit="8">8</button>
+        <button type="button" class="pin-key" data-pin-digit="9">9</button>
+        <button type="button" class="pin-key pin-key-muted" id="btn-pin-clear" title="Cancella tutto">C</button>
+        <button type="button" class="pin-key" data-pin-digit="0">0</button>
+        <button type="button" class="pin-key pin-key-muted" id="btn-pin-back" title="Cancella cifra">⌫</button>
+      </div>
+      <button type="button" id="btn-pin-forgot" class="btn-link-light" style="margin-top:16px;font-size:0.84rem;">
+        🔑 Hai dimenticato il PIN? Accedi con password
       </button>
     </div>
   </div>

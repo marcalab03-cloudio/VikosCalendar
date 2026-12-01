@@ -410,7 +410,63 @@ class DemoDataService {
   }
 
   async updatePassword(newPassword) {
-    if (!newPassword || newPassword.length < 6) throw new Error('Minimo 6 caratteri.');
+    if (!newPassword || newPassword.length < 6) throw new Error('La password deve avere almeno 6 caratteri.');
+    const db = this._load();
+    const uid = localStorage.getItem(this.SESSION_KEY);
+    if (uid) {
+      db.demo_passwords = db.demo_passwords || {};
+      db.demo_passwords[uid] = newPassword;
+      this._save(db);
+    }
+  }
+
+  async verifyCurrentPassword(email, currentPassword) {
+    if (!currentPassword) throw new Error('Inserisci la tua password attuale.');
+    const db = this._load();
+    const user = (db.profiles || []).find((p) => p.email.toLowerCase() === String(email || '').trim().toLowerCase());
+    const expected = (user && db.demo_passwords?.[user.id]) || 'demo123';
+    if (currentPassword !== expected) {
+      throw new Error('La password attuale non è corretta.');
+    }
+  }
+
+  async updateEmail(newEmail) {
+    const clean = String(newEmail || '').trim().toLowerCase();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      throw new Error('Inserisci un indirizzo email valido.');
+    }
+    const db = this._load();
+    const uid = localStorage.getItem(this.SESSION_KEY);
+    const me = (db.profiles || []).find((p) => p.id === uid);
+    if (!me) throw new Error('Sessione non valida.');
+    if (db.profiles.some((p) => p.id !== uid && p.email.toLowerCase() === clean)) {
+      throw new Error('Questa email è già in uso da un altro account.');
+    }
+    me.email = clean;
+    this._save(db);
+    return 'Email aggiornata (in Modalità Demo è attiva subito; con Supabase arriverà un link di conferma).';
+  }
+
+  async logAuditEvent(action, details = '') {
+    const db = this._load();
+    const uid = localStorage.getItem(this.SESSION_KEY);
+    const me = (db.profiles || []).find((p) => p.id === uid);
+    db.audit_logs = db.audit_logs || [];
+    db.audit_logs.unshift({
+      id: 'aud-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+      actor_id: uid || null,
+      actor_name: me?.full_name || 'Utente',
+      action: String(action || '').slice(0, 80),
+      details: String(details || '').slice(0, 240),
+      created_at: new Date().toISOString()
+    });
+    if (db.audit_logs.length > 60) db.audit_logs.length = 60;
+    this._save(db);
+  }
+
+  async getAuditLogs(limit = 30) {
+    const db = this._load();
+    return (db.audit_logs || []).slice(0, limit);
   }
 
   async getLastUserShift(userId) {
@@ -1266,6 +1322,44 @@ class SupabaseDataService {
     if (!newPassword || newPassword.length < 6) throw new Error('La password deve avere almeno 6 caratteri.');
     const { error } = await this.client.auth.updateUser({ password: newPassword });
     if (error) throw new Error(error.message);
+  }
+
+  async verifyCurrentPassword(email, currentPassword) {
+    if (!currentPassword) throw new Error('Inserisci la tua password attuale.');
+    const { error } = await this.client.auth.signInWithPassword({
+      email: String(email || '').trim(),
+      password: currentPassword
+    });
+    if (error) throw new Error('La password attuale non è corretta.');
+  }
+
+  async updateEmail(newEmail) {
+    const clean = String(newEmail || '').trim().toLowerCase();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      throw new Error('Inserisci un indirizzo email valido.');
+    }
+    const { error } = await this.client.auth.updateUser({ email: clean });
+    if (error) throw new Error(error.message);
+    return 'Link di conferma inviato! Controlla la tua nuova casella email per completare il cambio.';
+  }
+
+  async logAuditEvent(action, details = '') {
+    try {
+      await this.client.rpc('log_audit_event', {
+        p_action: String(action || '').slice(0, 80),
+        p_details: String(details || '').slice(0, 240)
+      });
+    } catch { /* non blocca mai le operazioni principali */ }
+  }
+
+  async getAuditLogs(limit = 30) {
+    const { data, error } = await this.client
+      .from('audit_logs')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error) throw new Error(error.message);
+    return data || [];
   }
 
   async getLastUserShift(userId) {

@@ -3569,6 +3569,189 @@ html.dark-theme .ann-bar-fill { background: linear-gradient(180deg, #df5274 0%, 
   font-size: 0.85rem;
 }
 
+/* ========================================================================= */
+/* SICUREZZA AVANZATA (Occhietto PW, Robustezza, PIN 4 cifre, Audit Log)     */
+/* ========================================================================= */
+.pw-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pw-input-wrap input {
+  width: 100%;
+  padding-right: 44px;
+}
+
+.pw-eye-btn {
+  position: absolute;
+  right: 6px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 1.05rem;
+  padding: 6px;
+  line-height: 1;
+  opacity: 0.72;
+}
+
+.pw-eye-btn:hover { opacity: 1; }
+
+.pw-strength-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.pw-strength-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.pw-strength-fill {
+  height: 100%;
+  width: 0%;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.pw-strength-fill.pw-weak { width: 33%; background: #dc2626; }
+.pw-strength-fill.pw-med { width: 66%; background: #f59e0b; }
+.pw-strength-fill.pw-strong { width: 100%; background: #16a34a; }
+
+.pin-setup-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.pin-setup-row input {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 9px 10px;
+  font-size: 0.95rem;
+  text-align: center;
+  letter-spacing: 3px;
+  min-width: 0;
+}
+
+.audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.audit-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 10px;
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
+.audit-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+}
+
+/* Schermata Blocco PIN a tutto schermo */
+.pin-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: linear-gradient(155deg, #4f0f20 0%, #240911 100%);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.pin-card {
+  width: 100%;
+  max-width: 340px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.pin-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.pin-dots {
+  display: flex;
+  gap: 16px;
+  margin: 20px 0 12px;
+}
+
+.pin-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  background: transparent;
+  transition: background 0.12s ease, transform 0.12s ease;
+}
+
+.pin-dot.filled {
+  background: #ffffff;
+  transform: scale(1.12);
+}
+
+.pin-error {
+  color: #fca5a5;
+  font-weight: 700;
+  font-size: 0.86rem;
+  margin-bottom: 10px;
+}
+
+.pin-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 72px);
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.pin-key {
+  width: 72px;
+  height: 62px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font-size: 1.45rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.1s ease, transform 0.06s ease;
+}
+
+.pin-key:hover { background: rgba(255, 255, 255, 0.22); }
+.pin-key:active { transform: scale(0.94); background: rgba(255, 255, 255, 0.32); }
+.pin-key-muted { font-size: 1.1rem; opacity: 0.85; }
+
+@media (max-width: 480px) {
+  .pin-setup-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .pin-setup-row button {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Responsive */
 @media (max-width: 680px) {
   .kpi-grid {

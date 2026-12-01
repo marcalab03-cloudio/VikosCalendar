@@ -1165,3 +1165,40 @@ for select using (public.is_active_user());
 drop policy if exists "restaurant_settings_admin_write" on public.restaurant_settings;
 create policy "restaurant_settings_admin_write" on public.restaurant_settings
 for all using (public.is_admin()) with check (public.is_admin());
+
+-- ============================================================================
+-- 10. REGISTRO ATTIVITÀ SENSIBILI (AUDIT LOG — visibile solo al Capo)
+-- ============================================================================
+create table if not exists public.audit_logs (
+  id uuid primary key default gen_random_uuid(),
+  actor_id uuid references public.profiles(id) on delete set null,
+  actor_name text not null default '',
+  action text not null,
+  details text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_audit_logs_created on public.audit_logs(created_at desc);
+
+alter table public.audit_logs enable row level security;
+
+drop policy if exists "audit_logs_admin_select" on public.audit_logs;
+create policy "audit_logs_admin_select" on public.audit_logs
+for select using (public.is_admin());
+
+-- RPC sicura: registra un evento usando sempre auth.uid() come attore (non falsificabile)
+create or replace function public.log_audit_event(p_action text, p_details text default '')
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_name text;
+begin
+  if auth.uid() is null then return; end if;
+  select full_name into v_name from public.profiles where id = auth.uid();
+  insert into public.audit_logs (actor_id, actor_name, action, details)
+  values (auth.uid(), coalesce(v_name, 'Utente'), left(trim(p_action), 80), left(trim(coalesce(p_details, '')), 240));
+end;
+$$;

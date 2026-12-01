@@ -48,8 +48,80 @@ const state = {
     default_lunch_start: '10:00',
     default_dinner_start: '18:30',
     closed_slots: {}
-  }
+  },
+  pinBuffer: '',
+  idleTimerId: null
 };
+
+async function hashPinCode(userId, pin) {
+  const raw = `vikos-pin:${userId}:${pin}`;
+  if (window.crypto?.subtle) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return btoa(raw);
+}
+
+function getSavedPinHash(userId) {
+  return userId ? localStorage.getItem(`vikos_pin_hash_${userId}`) : null;
+}
+
+function updatePinDotsUI() {
+  const dots = document.querySelectorAll('#pin-dots .pin-dot');
+  dots.forEach((d, idx) => d.classList.toggle('filled', idx < state.pinBuffer.length));
+}
+
+function lockAppWithPin() {
+  if (!state.user || !getSavedPinHash(state.user.id)) return;
+  state.pinBuffer = '';
+  updatePinDotsUI();
+  $('pin-lock-error').classList.add('hidden');
+  $('pin-lock-user').textContent = `${state.user.full_name} • Inserisci il PIN a 4 cifre`;
+  $('app-drawer').classList.add('hidden');
+  $('pin-lock-overlay').classList.remove('hidden');
+}
+
+function resetIdleLockTimer() {
+  clearTimeout(state.idleTimerId);
+  state.idleTimerId = null;
+  if (!state.user) return;
+  const mins = Number(localStorage.getItem('vikos_idle_timeout') || 0);
+  if (!mins || mins <= 0) return;
+  state.idleTimerId = setTimeout(async () => {
+    if (!state.user) return;
+    if (getSavedPinHash(state.user.id)) {
+      lockAppWithPin();
+    } else {
+      await db.logout();
+      showAuthView();
+      showToast('Sessione chiusa per inattività.');
+    }
+  }, mins * 60 * 1000);
+}
+
+async function renderSecurityAuditLogs() {
+  if (!state.user || state.user.role !== 'admin') return;
+  const listEl = $('prof-audit-list');
+  listEl.innerHTML = '<div class="muted small-text">Caricamento...</div>';
+  try {
+    const logs = await db.getAuditLogs(30);
+    if (!logs || logs.length === 0) {
+      listEl.innerHTML = '<div class="muted small-text">Nessuna attività sensibile registrata finora.</div>';
+      return;
+    }
+    listEl.innerHTML = logs.map((l) => `
+      <div class="audit-row">
+        <div class="audit-head">
+          <span>${escapeHtml(l.action)}</span>
+          <span class="muted">${TU.formatDateTimeShort(l.created_at)}</span>
+        </div>
+        <div class="muted">${escapeHtml(l.actor_name)}${l.details ? ` — ${escapeHtml(l.details)}` : ''}</div>
+      </div>
+    `).join('');
+  } catch (err) {
+    listEl.innerHTML = `<div class="muted small-text">Errore: ${escapeHtml(err.message)}</div>`;
+  }
+}
 
 function getWeekdayIndexMon0(dateISO) {
   const [y, m, d] = dateISO.split('-').map(Number);
@@ -456,6 +528,9 @@ async function initApp() {
 
 function showAuthView() {
   state.user = null;
+  clearTimeout(state.idleTimerId);
+  state.idleTimerId = null;
+  $('pin-lock-overlay').classList.add('hidden');
   $('app-view').classList.add('hidden');
   $('auth-view').classList.remove('hidden');
   syncColumnTop();
@@ -464,6 +539,8 @@ function showAuthView() {
 
 async function enterApp(user) {
   state.user = user;
+  localStorage.setItem(`vikos_last_login_${user.id}`, new Date().toISOString());
+  resetIdleLockTimer();
   $('auth-view').classList.add('hidden');
   $('app-view').classList.remove('hidden');
 
@@ -3734,6 +3811,10 @@ function bindEvents() {
         });
         $('pay-is-paid').checked = isPaidVal;
         updatePaymentNetPreview();
+        db.logAuditEvent(
+          isPaidVal ? 'Mese saldato' : 'Pagamento aggiornato',
+          `${state.detailEmp?.full_name || 'Dipendente'} (${formatMonthTitle(state.admYear, state.admMonth)})`
+        );
         showToast(isPaidVal ? '✅ Segnato come PAGATO!' : 'Stato pagamento aggiornato.');
         await renderAdminSummary();
       } catch (err) {
@@ -4080,6 +4161,7 @@ function bindEvents() {
         : 'Archiviare questo dipendente? Non potrà più accedere, ma lo storico ore resterà salvato.';
       if (!confirm(msg)) return;
       await db.setEmployeeActive(id, nextActive);
+      db.logAuditEvent(nextActive ? 'Dipendente riattivato' : 'Dipendente disattivato', `ID ${id}`);
       showToast(nextActive ? 'Dipendente riattivato.' : 'Dipendente archiviato.');
       await renderAdminEmployees();
     }
@@ -4089,12 +4171,16 @@ function bindEvents() {
   $('edit-emp-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
+      const empName = $('edit-emp-name').value;
+      const empRate = $('edit-emp-rate').value;
+      const isSuper = $('edit-emp-super').checked;
       await db.updateEmployee(state.editEmpId, {
-        fullName: $('edit-emp-name').value,
+        fullName: empName,
         department: $('edit-emp-dept').value,
-        hourlyRate: $('edit-emp-rate').value,
-        isSuper: $('edit-emp-super').checked
+        hourlyRate: empRate,
+        isSuper
       });
+      db.logAuditEvent('Profilo dipendente modificato', `${empName} — ${Number(empRate).toFixed(2)} €/h${isSuper ? ' (Super)' : ''}`);
       closeModal('edit-emp-modal');
       showToast('Dipendente aggiornato!');
       await renderAdminEmployees();
@@ -4296,12 +4382,39 @@ function bindEvents() {
       $('sel-super-start-tab').value = localStorage.getItem('vikos_super_start_tab') === 'schedule' ? 'schedule' : 'mine';
     }
 
-    // Sicurezza
+    // Sicurezza (PIN, Inattività, Cambio Password blindato, Cambio Email, Audit Log Admin)
+    $('sel-idle-timeout').value = localStorage.getItem('vikos_idle_timeout') || '0';
+    const hasPin = Boolean(getSavedPinHash(u.id));
+    $('pin-status-text').textContent = hasPin
+      ? '🔒 PIN a 4 cifre attivo su questo dispositivo'
+      : 'Nessun PIN impostato';
+    $('btn-lock-now').classList.toggle('hidden', !hasPin);
+    $('btn-remove-pin').classList.toggle('hidden', !hasPin);
+    $('pin-setup-form').reset();
+    $('pin-setup-error').classList.add('hidden');
+
     $('profile-pass-form').reset();
     $('prof-pass-error').classList.add('hidden');
+    $('pw-strength-fill').className = 'pw-strength-fill';
+    $('pw-strength-label').textContent = '';
+
+    $('profile-email-form').reset();
+    $('prof-curr-email').textContent = u.email || '—';
+    $('prof-email-error').classList.add('hidden');
+    $('prof-email-success').classList.add('hidden');
+
     $('prof-conn-status').textContent = db.isDemo
       ? '🧪 Modalità Demo (dati salvati localmente sul browser)'
       : '☁️ Connesso al cloud live Supabase (protetto)';
+    const lastLoginIso = localStorage.getItem(`vikos_last_login_${u.id}`);
+    $('prof-last-login').textContent = lastLoginIso
+      ? `🕒 Ultimo accesso su questo dispositivo: ${TU.formatDateTimeShort(lastLoginIso)}`
+      : '';
+
+    $('prof-audit-box').classList.toggle('hidden', !isAdmin);
+    if (isAdmin && initialTab === 'security') {
+      renderSecurityAuditLogs();
+    }
 
     // Guida installazione: seleziona automaticamente iPhone o Android in base al dispositivo
     const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
@@ -4558,6 +4671,7 @@ function bindEvents() {
           default_dinner_start: $('rest-def-dinner').value,
           closed_slots: closedSlots
         });
+        db.logAuditEvent('Orari ristorante aggiornati', `Pranzo ${$('rest-def-lunch').value} / Cena ${$('rest-def-dinner').value}`);
         showToast('Orari e chiusure del Vikos salvati!');
         if (state.user?.role === 'admin' && state.activeAdminTab === 'schedule') {
           await renderAdminSchedule();
@@ -4568,21 +4682,178 @@ function bindEvents() {
     });
   });
 
+  // Occhietto mostra/nascondi password
+  document.querySelectorAll('[data-toggle-pw]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const inp = $(btn.getAttribute('data-toggle-pw'));
+      if (!inp) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      btn.textContent = show ? '🙈' : '👁️';
+    });
+  });
+
+  // Indicatore visivo robustezza nuova password
+  $('prof-new-pass').addEventListener('input', (e) => {
+    const val = e.target.value || '';
+    const fill = $('pw-strength-fill');
+    const lbl = $('pw-strength-label');
+    if (!val) {
+      fill.className = 'pw-strength-fill';
+      lbl.textContent = '';
+      return;
+    }
+    let score = 0;
+    if (val.length >= 6) score++;
+    if (val.length >= 10) score++;
+    if (/[0-9]/.test(val) && /[a-zA-Z]/.test(val)) score++;
+    if (/[^a-zA-Z0-9]/.test(val) || (/[A-Z]/.test(val) && /[a-z]/.test(val))) score++;
+
+    if (score <= 1) {
+      fill.className = 'pw-strength-fill pw-weak';
+      lbl.textContent = 'Debole';
+    } else if (score <= 2) {
+      fill.className = 'pw-strength-fill pw-med';
+      lbl.textContent = 'Media';
+    } else {
+      fill.className = 'pw-strength-fill pw-strong';
+      lbl.textContent = 'Forte ✓';
+    }
+  });
+
+  // Blocco automatico inattività
+  $('sel-idle-timeout').addEventListener('change', (e) => {
+    localStorage.setItem('vikos_idle_timeout', e.target.value);
+    resetIdleLockTimer();
+    const m = Number(e.target.value);
+    showToast(m > 0 ? `Blocco automatico dopo ${m} minuti attivato.` : 'Blocco automatico disattivato.');
+  });
+
+  ['pointerdown', 'keydown', 'touchstart', 'scroll'].forEach((evName) => {
+    document.addEventListener(evName, () => {
+      if (state.user && $('pin-lock-overlay').classList.contains('hidden')) {
+        resetIdleLockTimer();
+      }
+    }, { passive: true });
+  });
+
+  // Gestione PIN a 4 cifre (imposta, rimuovi, blocca ora, tastierino sblocco)
+  $('pin-setup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!state.user) return;
+    const errEl = $('pin-setup-error');
+    errEl.classList.add('hidden');
+    const p1 = $('pin-new-input').value.trim();
+    const p2 = $('pin-confirm-input').value.trim();
+    if (!/^\d{4}$/.test(p1)) {
+      errEl.textContent = 'Il PIN deve essere esattamente di 4 cifre numeriche.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    if (p1 !== p2) {
+      errEl.textContent = 'I due PIN non coincidono.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    const hashed = await hashPinCode(state.user.id, p1);
+    localStorage.setItem(`vikos_pin_hash_${state.user.id}`, hashed);
+    $('pin-setup-form').reset();
+    $('pin-status-text').textContent = '🔒 PIN a 4 cifre attivo su questo dispositivo';
+    $('btn-lock-now').classList.remove('hidden');
+    $('btn-remove-pin').classList.remove('hidden');
+    showToast('PIN a 4 cifre salvato!');
+  });
+
+  $('btn-remove-pin').addEventListener('click', () => {
+    if (!state.user) return;
+    if (!confirm('Vuoi rimuovere il PIN rapido da questo dispositivo?')) return;
+    localStorage.removeItem(`vikos_pin_hash_${state.user.id}`);
+    $('pin-status-text').textContent = 'Nessun PIN impostato';
+    $('btn-lock-now').classList.add('hidden');
+    $('btn-remove-pin').classList.add('hidden');
+    showToast('PIN rimosso.');
+  });
+
+  $('btn-lock-now').addEventListener('click', () => {
+    closeModal('profile-modal');
+    lockAppWithPin();
+  });
+
+  async function pushPinDigit(digit) {
+    if (!state.user || $('pin-lock-overlay').classList.contains('hidden')) return;
+    if (state.pinBuffer.length >= 4) return;
+    $('pin-lock-error').classList.add('hidden');
+    state.pinBuffer += digit;
+    updatePinDotsUI();
+    if (state.pinBuffer.length === 4) {
+      const enteredHash = await hashPinCode(state.user.id, state.pinBuffer);
+      const savedHash = getSavedPinHash(state.user.id);
+      if (enteredHash === savedHash) {
+        $('pin-lock-overlay').classList.add('hidden');
+        state.pinBuffer = '';
+        updatePinDotsUI();
+        resetIdleLockTimer();
+      } else {
+        $('pin-lock-error').classList.remove('hidden');
+        if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
+        setTimeout(() => {
+          state.pinBuffer = '';
+          updatePinDotsUI();
+        }, 300);
+      }
+    }
+  }
+
+  document.querySelectorAll('[data-pin-digit]').forEach((btn) => {
+    btn.addEventListener('click', () => pushPinDigit(btn.getAttribute('data-pin-digit')));
+  });
+  $('btn-pin-clear').addEventListener('click', () => {
+    state.pinBuffer = '';
+    updatePinDotsUI();
+    $('pin-lock-error').classList.add('hidden');
+  });
+  $('btn-pin-back').addEventListener('click', () => {
+    state.pinBuffer = state.pinBuffer.slice(0, -1);
+    updatePinDotsUI();
+  });
+  document.addEventListener('keydown', (e) => {
+    if ($('pin-lock-overlay').classList.contains('hidden')) return;
+    if (/^\d$/.test(e.key)) pushPinDigit(e.key);
+    else if (e.key === 'Backspace') {
+      state.pinBuffer = state.pinBuffer.slice(0, -1);
+      updatePinDotsUI();
+    }
+  });
+
+  $('btn-pin-forgot').addEventListener('click', async () => {
+    if (state.user) localStorage.removeItem(`vikos_pin_hash_${state.user.id}`);
+    $('pin-lock-overlay').classList.add('hidden');
+    await db.logout();
+    showAuthView();
+    showToast('PIN rimosso: accedi normalmente con email e password.');
+  });
+
+  // Cambio password blindato (richiede verifica password attuale)
   $('profile-pass-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errEl = $('prof-pass-error');
     errEl.classList.add('hidden');
+    const currPass = $('prof-curr-pass').value;
     const p1 = $('prof-new-pass').value;
     const p2 = $('prof-confirm-pass').value;
     if (p1 !== p2) {
-      errEl.textContent = 'Le due password non coincidono.';
+      errEl.textContent = 'Le due nuove password non coincidono.';
       errEl.classList.remove('hidden');
       return;
     }
-    await withLoading($('btn-prof-save-pass'), 'Salvataggio...', async () => {
+    await withLoading($('btn-prof-save-pass'), 'Verifica...', async () => {
       try {
+        await db.verifyCurrentPassword(state.user.email, currPass);
         await db.updatePassword(p1);
+        db.logAuditEvent('Password cambiata', state.user.email);
         $('profile-pass-form').reset();
+        $('pw-strength-fill').className = 'pw-strength-fill';
+        $('pw-strength-label').textContent = '';
         showToast('Password aggiornata con successo!');
       } catch (err) {
         errEl.textContent = err.message;
@@ -4590,6 +4861,41 @@ function bindEvents() {
       }
     });
   });
+
+  // Cambio Email dell'account
+  $('profile-email-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = $('prof-email-error');
+    const okEl = $('prof-email-success');
+    errEl.classList.add('hidden');
+    okEl.classList.add('hidden');
+    const nextEmail = $('prof-new-email').value.trim().toLowerCase();
+    if (nextEmail === (state.user.email || '').toLowerCase()) {
+      errEl.textContent = 'Hai inserito la stessa email attuale.';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    await withLoading($('btn-prof-save-email'), 'Invio...', async () => {
+      try {
+        const msg = await db.updateEmail(nextEmail);
+        db.logAuditEvent('Richiesta cambio email', `${state.user.email} -> ${nextEmail}`);
+        if (db.isDemo) {
+          state.user.email = nextEmail;
+          $('prof-curr-email').textContent = nextEmail;
+          $('prof-email').textContent = nextEmail;
+        }
+        $('profile-email-form').reset();
+        okEl.textContent = msg;
+        okEl.classList.remove('hidden');
+        showToast('Richiesta cambio email completata!');
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.classList.remove('hidden');
+      }
+    });
+  });
+
+  $('btn-refresh-audit').addEventListener('click', renderSecurityAuditLogs);
 
   $('btn-logout-all').addEventListener('click', async () => {
     if (!confirm('Vuoi disconnettere il tuo account da tutti i telefoni e PC collegati?')) return;
