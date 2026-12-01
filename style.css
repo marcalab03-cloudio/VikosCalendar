@@ -44,24 +44,24 @@ body {
 }
 
 /* Colonne greche decorative ai lati dello schermo su PC / schermi larghi */
-@media (min-width: 1080px) {
+@media (min-width: 1120px) {
   body::before,
   body::after {
     content: "";
     position: fixed;
-    top: 64px;
-    bottom: 16px;
-    width: 130px;
+    top: 70px;
+    bottom: 10px;
+    width: 210px;
     pointer-events: none;
     z-index: 0;
-    opacity: 0.13;
+    opacity: 0.24;
     background-repeat: no-repeat;
-    background-size: contain;
-    background-position: center;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 140 600' preserveAspectRatio='xMidYMid meet'%3E%3Cg fill='%237a1c33'%3E%3Crect x='14' y='12' width='112' height='16' rx='4'/%3E%3Ccircle cx='28' cy='42' r='16' fill='none' stroke='%237a1c33' stroke-width='9'/%3E%3Ccircle cx='112' cy='42' r='16' fill='none' stroke='%237a1c33' stroke-width='9'/%3E%3Crect x='34' y='28' width='72' height='24' rx='3'/%3E%3Crect x='26' y='54' width='88' height='10' rx='3'/%3E%3Crect x='34' y='68' width='72' height='466' rx='2'/%3E%3Crect x='46' y='82' width='8' height='438' rx='4' fill='%23faf6f7'/%3E%3Crect x='66' y='82' width='8' height='438' rx='4' fill='%23faf6f7'/%3E%3Crect x='86' y='82' width='8' height='438' rx='4' fill='%23faf6f7'/%3E%3Crect x='24' y='538' width='92' height='14' rx='3'/%3E%3Crect x='14' y='556' width='112' height='16' rx='4'/%3E%3Crect x='6' y='576' width='128' height='16' rx='4'/%3E%3C/g%3E%3C/svg%3E");
+    background-size: auto 100%;
+    background-position: center top;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 150 680'%3E%3Cg fill='%237a1c33'%3E%3Crect x='12' y='0' width='126' height='18' rx='2'/%3E%3Ccircle cx='30' cy='34' r='17' fill='none' stroke='%237a1c33' stroke-width='9'/%3E%3Ccircle cx='120' cy='34' r='17' fill='none' stroke='%237a1c33' stroke-width='9'/%3E%3Crect x='36' y='18' width='78' height='28' rx='2'/%3E%3Crect x='28' y='48' width='94' height='11' rx='3'/%3E%3Crect x='36' y='63' width='78' height='562' rx='2'/%3E%3Crect x='49' y='78' width='9' height='532' rx='4.5' fill='%23faf6f7'/%3E%3Crect x='70.5' y='78' width='9' height='532' rx='4.5' fill='%23faf6f7'/%3E%3Crect x='92' y='78' width='9' height='532' rx='4.5' fill='%23faf6f7'/%3E%3Crect x='26' y='629' width='98' height='14' rx='3'/%3E%3Crect x='15' y='646' width='120' height='15' rx='3'/%3E%3Crect x='6' y='664' width='138' height='16' rx='3'/%3E%3C/g%3E%3C/svg%3E");
   }
-  body::before { left: 18px; }
-  body::after { right: 18px; }
+  body::before { left: 10px; }
+  body::after { right: 10px; }
 }
 
 .hidden {
