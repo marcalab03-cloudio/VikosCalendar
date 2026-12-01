@@ -82,6 +82,23 @@ function downloadCSV(filename, rows) {
 
 function updateOnlineStatus() {
   $('offline-banner').classList.toggle('hidden', navigator.onLine);
+  syncColumnTop();
+}
+
+// Allinea al pixel le colonne greche su PC esattamente sotto la fascia amaranto + greca
+function syncColumnTop() {
+  const header = $('app-header-sticky');
+  const appView = $('app-view');
+  if (!header || !appView || appView.classList.contains('hidden')) {
+    const demo = $('demo-banner');
+    const demoBottom = (demo && !demo.classList.contains('hidden'))
+      ? Math.max(0, Math.round(demo.getBoundingClientRect().bottom))
+      : 0;
+    document.documentElement.style.setProperty('--columns-top', `${demoBottom + 12}px`);
+    return;
+  }
+  const bottom = Math.max(0, Math.round(header.getBoundingClientRect().bottom));
+  document.documentElement.style.setProperty('--columns-top', `${bottom}px`);
 }
 
 function deptBadge(dept) {
@@ -219,6 +236,8 @@ async function initApp() {
   updateOnlineStatus();
   window.addEventListener('online', updateOnlineStatus);
   window.addEventListener('offline', updateOnlineStatus);
+  window.addEventListener('scroll', syncColumnTop, { passive: true });
+  window.addEventListener('resize', syncColumnTop, { passive: true });
 
   // Gestisce il ritorno dal link email "Password dimenticata" di Supabase
   db.onPasswordRecovery(() => {
@@ -248,6 +267,8 @@ function showAuthView() {
   state.user = null;
   $('app-view').classList.add('hidden');
   $('auth-view').classList.remove('hidden');
+  syncColumnTop();
+  requestAnimationFrame(syncColumnTop);
 }
 
 async function enterApp(user) {
@@ -261,6 +282,8 @@ async function enterApp(user) {
       ? `${user.department.toUpperCase()} • ⭐ SUPER`
       : `${user.department.toUpperCase()}`;
   $('user-badge').textContent = `${user.full_name} • ${roleText}`;
+  syncColumnTop();
+  requestAnimationFrame(syncColumnTop);
 
   const schedTabEl = $('admin-schedule-tab');
   const pendingAlertsEl = $('admin-pending-alerts');

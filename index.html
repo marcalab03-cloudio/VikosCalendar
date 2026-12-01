@@ -130,19 +130,21 @@
   <!-- APPLICAZIONE PRINCIPALE                                                -->
   <!-- ====================================================================== -->
   <div id="app-view" class="hidden">
-    <header class="topbar">
-      <div class="topbar-left">
-        <img src="./icon.svg" alt="" class="topbar-logo" />
-        <div>
-          <div class="topbar-title brand-serif">VIKOS <span style="font-family:sans-serif;font-weight:400;font-size:0.85rem;opacity:0.85;">Turni</span></div>
-          <div id="user-badge" class="topbar-sub"></div>
+    <div id="app-header-sticky" class="app-header-sticky no-print">
+      <header class="topbar">
+        <div class="topbar-left">
+          <img src="./icon.svg" alt="" class="topbar-logo" />
+          <div>
+            <div class="topbar-title brand-serif">VIKOS <span style="font-family:sans-serif;font-weight:400;font-size:0.85rem;opacity:0.85;">Turni</span></div>
+            <div id="user-badge" class="topbar-sub"></div>
+          </div>
         </div>
-      </div>
-      <div class="topbar-right">
-        <button id="btn-logout" class="btn btn-ghost">Esci</button>
-      </div>
-    </header>
-    <div class="greek-meander-strip no-print" aria-hidden="true"></div>
+        <div class="topbar-right">
+          <button id="btn-logout" class="btn btn-ghost">Esci</button>
+        </div>
+      </header>
+      <div class="greek-meander-strip" aria-hidden="true"></div>
+    </div>
 
     <!-- ==================================================================== -->
     <!-- VISTA DIPENDENTE                                                     -->
