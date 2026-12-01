@@ -1142,3 +1142,26 @@ begin
   where id = p_swap_id and status = 'approved';
 end;
 $$;
+
+-- ============================================================================
+-- 9. IMPOSTAZIONI RISTORANTE (Orari predefiniti + Chiusure Pranzo/Cena)
+-- ============================================================================
+create table if not exists public.restaurant_settings (
+  id int primary key default 1 check (id = 1),
+  default_lunch_start text not null default '10:00',
+  default_dinner_start text not null default '18:30',
+  closed_slots jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+insert into public.restaurant_settings (id) values (1) on conflict (id) do nothing;
+
+alter table public.restaurant_settings enable row level security;
+
+drop policy if exists "restaurant_settings_select" on public.restaurant_settings;
+create policy "restaurant_settings_select" on public.restaurant_settings
+for select using (public.is_active_user());
+
+drop policy if exists "restaurant_settings_admin_write" on public.restaurant_settings;
+create policy "restaurant_settings_admin_write" on public.restaurant_settings
+for all using (public.is_admin()) with check (public.is_admin());

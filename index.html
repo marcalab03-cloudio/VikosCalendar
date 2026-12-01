@@ -1075,34 +1075,80 @@
         </div>
       </div>
 
-      <!-- SEZIONE 2: IMPOSTAZIONI (Aspetto & Comodità) -->
+      <!-- SEZIONE 2: IMPOSTAZIONI (Aspetto, Privacy, Comodità & Orari Ristorante) -->
       <div id="prof-pane-settings" class="profile-pane stack hidden">
-        <div class="profile-box">
-          <div class="profile-row">
-            <div>
-              <strong>🌙 Tema scuro (Dark Mode)</strong>
-              <div class="muted small-text">Sfondo scuro riposante, ideale a fine servizio serale</div>
-            </div>
-            <label class="switch-inline">
-              <input type="checkbox" id="chk-dark-theme" />
-              <span>Scuro</span>
-            </label>
+        <!-- Tema a 3 scelte -->
+        <div class="profile-box stack">
+          <div>
+            <strong>🌓 Tema dell'app</strong>
+            <div class="muted small-text">Scegli chiaro, scuro oppure automatico in base al telefono</div>
+          </div>
+          <div class="seg-control seg-3" role="group" aria-label="Tema">
+            <button type="button" class="seg-btn active" data-theme-mode="light">☀️ Chiaro</button>
+            <button type="button" class="seg-btn" data-theme-mode="dark">🌙 Scuro</button>
+            <button type="button" class="seg-btn" data-theme-mode="auto">📱 Auto</button>
           </div>
         </div>
 
-        <div class="profile-box">
+        <!-- Dimensione testo a 3 livelli -->
+        <div class="profile-box stack">
+          <div>
+            <strong>🔠 Dimensione testo e pulsanti</strong>
+            <div class="muted small-text">Rende l'intera app più grande e leggibile su questo dispositivo</div>
+          </div>
+          <div class="seg-control seg-3" role="group" aria-label="Dimensione testo">
+            <button type="button" class="seg-btn active" data-text-scale="normal">Normale</button>
+            <button type="button" class="seg-btn" data-text-scale="large">Grande A+</button>
+            <button type="button" class="seg-btn" data-text-scale="xlarge">Extra A++</button>
+          </div>
+        </div>
+
+        <!-- Modalità Privacy + Swipe + Riduci animazioni -->
+        <div class="profile-box stack">
           <div class="profile-row">
             <div>
-              <strong>🔠 Testo e pulsanti grandi (A+)</strong>
-              <div class="muted small-text">Ingrandisce scritte e bottoni su questo dispositivo</div>
+              <strong>👁️ Modalità Privacy (nascondi €)</strong>
+              <div class="muted small-text">Sfoca guadagni e importi quando apri l'app vicino ad altri</div>
             </div>
             <label class="switch-inline">
-              <input type="checkbox" id="chk-large-text" />
+              <input type="checkbox" id="chk-privacy-mode" />
+              <span>Attiva</span>
+            </label>
+          </div>
+          <div class="settings-divider"></div>
+          <div class="profile-row">
+            <div>
+              <strong>↔️ Swipe laterale tra le pagine</strong>
+              <div class="muted small-text">Scorri a destra/sinistra per cambiare scheda su telefono</div>
+            </div>
+            <label class="switch-inline">
+              <input type="checkbox" id="chk-page-swipe" checked />
+              <span>Attivo</span>
+            </label>
+          </div>
+          <div class="settings-divider"></div>
+          <div class="profile-row">
+            <div>
+              <strong>⚡ Riduci animazioni</strong>
+              <div class="muted small-text">Cambi pagina istantanei senza scorrimenti</div>
+            </div>
+            <label class="switch-inline">
+              <input type="checkbox" id="chk-reduce-motion" />
               <span>Attivo</span>
             </label>
           </div>
         </div>
 
+        <!-- Esporta turni su Google / Apple Calendar (Dipendenti e Super) -->
+        <div id="prof-emp-calendar-box" class="profile-box stack hidden">
+          <div>
+            <strong>📆 Sincronizza turni sul calendario del telefono</strong>
+            <div class="muted small-text">Esporta tutti i tuoi prossimi turni pubblicati in Google Calendar o Apple Calendar (con promemoria 1 ora prima)</div>
+          </div>
+          <button type="button" id="btn-export-ics" class="btn btn-secondary btn-sm">📅 Scarica i miei turni (.ics)</button>
+        </div>
+
+        <!-- Schermata di apertura (Capo o Super) -->
         <div id="prof-admin-start-box" class="profile-box hidden">
           <label class="field">
             <span><strong>📌 Schermata di apertura (Capo)</strong></span>
@@ -1113,6 +1159,40 @@
             </select>
           </label>
         </div>
+
+        <div id="prof-super-start-box" class="profile-box hidden">
+          <label class="field">
+            <span><strong>📌 Schermata di apertura (Super)</strong></span>
+            <span class="muted small-text">Scegli cosa vedere subito quando apri l'app</span>
+            <select id="sel-super-start-tab">
+              <option value="mine">⏱️ I miei turni</option>
+              <option value="schedule">⭐ Pianifica Turni</option>
+            </select>
+          </label>
+        </div>
+
+        <!-- Orari & Chiusure del Ristorante (SOLO Capo / Admin) -->
+        <form id="restaurant-settings-form" class="profile-box stack hidden">
+          <div>
+            <strong>🏛️ Orari e chiusure del Vikos (solo Capo)</strong>
+            <div class="muted small-text">Vale per tutta la squadra: orari di partenza e giorni/fasce in cui il locale è chiuso</div>
+          </div>
+          <div class="time-row" style="margin-top:4px;">
+            <label class="field">
+              <span>☀️ Inizio Pranzo default</span>
+              <select id="rest-def-lunch"></select>
+            </label>
+            <label class="field">
+              <span>🌙 Inizio Cena default</span>
+              <select id="rest-def-dinner"></select>
+            </label>
+          </div>
+          <div>
+            <div class="small-text" style="font-weight:700;margin-bottom:6px;">🚪 Segna quando il locale è CHIUSO (Pranzo e/o Cena):</div>
+            <div id="rest-closures-grid" class="closures-grid"></div>
+          </div>
+          <button type="submit" id="btn-save-rest-settings" class="btn btn-primary btn-sm">💾 Salva orari e chiusure</button>
+        </form>
       </div>
 
       <!-- SEZIONE 3: SICUREZZA -->

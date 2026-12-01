@@ -43,8 +43,47 @@ const state = {
   empChartMode: 'euro',
   admChartMode: 'euro',
   empAnnualCache: null,
-  admAnnualCache: null
+  admAnnualCache: null,
+  restaurantSettings: {
+    default_lunch_start: '10:00',
+    default_dinner_start: '18:30',
+    closed_slots: {}
+  }
 };
+
+function getWeekdayIndexMon0(dateISO) {
+  const [y, m, d] = dateISO.split('-').map(Number);
+  return (new Date(y, m - 1, d).getDay() + 6) % 7; // 0=Lun .. 6=Dom
+}
+
+function isRestaurantSlotClosed(dateISO, slot) {
+  const wd = String(getWeekdayIndexMon0(dateISO));
+  return Boolean(state.restaurantSettings?.closed_slots?.[wd]?.[slot]);
+}
+
+function getDefaultSlotStart(slot) {
+  const rs = state.restaurantSettings || {};
+  return slot === 'lunch' ? (rs.default_lunch_start || '10:00') : (rs.default_dinner_start || '18:30');
+}
+
+function applyThemePreference(mode) {
+  const m = mode || 'light';
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const isDark = m === 'dark' || (m === 'auto' && prefersDark);
+  document.documentElement.classList.toggle('dark-theme', isDark);
+  document.querySelectorAll('[data-theme-mode]').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-theme-mode') === m);
+  });
+}
+
+function applyTextScale(scale) {
+  const s = scale || 'normal';
+  document.documentElement.classList.toggle('large-text', s === 'large');
+  document.documentElement.classList.toggle('xlarge-text', s === 'xlarge');
+  document.querySelectorAll('[data-text-scale]').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-text-scale') === s);
+  });
+}
 
 // --- Utilità DOM ---
 const $ = (id) => document.getElementById(id);
@@ -299,17 +338,26 @@ async function initApp() {
     el.textContent = appVer;
   });
 
-  // Ripristina preferenze aspetto (Tema scuro + Testo grande A+)
-  if (localStorage.getItem('vikos_dark_theme') === '1') {
-    document.documentElement.classList.add('dark-theme');
-    const chkDk = $('chk-dark-theme');
-    if (chkDk) chkDk.checked = true;
+  // Ripristina preferenze aspetto & comodità (Tema 3 scelte, Testo 3 livelli, Privacy, Swipe, Riduci animazioni)
+  let savedTheme = localStorage.getItem('vikos_theme_mode');
+  if (!savedTheme) savedTheme = localStorage.getItem('vikos_dark_theme') === '1' ? 'dark' : 'light';
+  applyThemePreference(savedTheme);
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if ((localStorage.getItem('vikos_theme_mode') || 'light') === 'auto') {
+        applyThemePreference('auto');
+      }
+    });
   }
-  if (localStorage.getItem('vikos_large_text') === '1') {
-    document.documentElement.classList.add('large-text');
-    const chkLt = $('chk-large-text');
-    if (chkLt) chkLt.checked = true;
-  }
+
+  let savedScale = localStorage.getItem('vikos_text_scale');
+  if (!savedScale) savedScale = localStorage.getItem('vikos_large_text') === '1' ? 'large' : 'normal';
+  applyTextScale(savedScale);
+
+  const privacyOn = localStorage.getItem('vikos_privacy_mode') === '1';
+  document.documentElement.classList.toggle('privacy-mode', privacyOn);
+  const reduceMotionOn = localStorage.getItem('vikos_reduce_motion') === '1';
+  document.documentElement.classList.toggle('reduce-motion', reduceMotionOn);
 
   // Cattura prompt di installazione PWA nativo (Android/Chrome/Edge)
   window.addEventListener('beforeinstallprompt', (ev) => {
@@ -431,6 +479,7 @@ async function enterApp(user) {
   const schedTabEl = $('admin-schedule-tab');
   const pendingAlertsEl = $('admin-pending-alerts');
   try {
+    state.restaurantSettings = await db.getRestaurantSettings();
     if (user.role === 'admin') {
       // Riporta alert e foglio turni dentro admin-view se erano stati spostati nella vista Super
       const adminView = $('admin-view');
@@ -455,7 +504,8 @@ async function enterApp(user) {
       const isSuper = user.role === 'super';
       $('emp-nav').classList.toggle('admin-nav-3', isSuper);
       $('nav-emp-schedule').classList.toggle('hidden', !isSuper);
-      switchEmployeeTab('mine');
+      const superStart = isSuper && localStorage.getItem('vikos_super_start_tab') === 'schedule' ? 'schedule' : 'mine';
+      switchEmployeeTab(superStart);
       await Promise.all([
         renderTodayHero(),
         renderEmployeeWeek(),
@@ -469,7 +519,15 @@ async function enterApp(user) {
         if (pendingAlertsEl.parentElement !== empView) {
           empView.insertAdjacentElement('afterbegin', pendingAlertsEl);
         }
-        await renderPendingAlerts();
+        if (superStart === 'schedule') {
+          const mount = $('super-schedule-mount');
+          if (schedTabEl.parentElement !== mount) mount.appendChild(schedTabEl);
+          mount.classList.add('stack-lg');
+          schedTabEl.classList.remove('hidden');
+          await Promise.all([renderPendingAlerts(), renderAdminSchedule()]);
+        } else {
+          await renderPendingAlerts();
+        }
       } else {
         // Un dipendente normale non deve mai vedere l'alert
         pendingAlertsEl.classList.add('hidden');
@@ -733,9 +791,21 @@ function drawCurrentHeroCard() {
 
   const cowEl = $('today-hero-coworkers');
   if (ctx.sched && ctx.coworkers && ctx.coworkers.length > 0) {
-    const names = ctx.coworkers.map((c) => `${escapeHtml(c.full_name.split(' ')[0])} (${c.department})`).join(', ');
-    cowEl.innerHTML = `👥 <strong>Con te in turno:</strong> ${names}`;
-    cowEl.classList.remove('hidden');
+    const lunchCows = ctx.sched.lunch
+      ? ctx.coworkers.filter((c) => c.lunch).map((c) => `${escapeHtml(formatShortPersonName(c.full_name))} (${c.department})`)
+      : [];
+    const dinnerCows = ctx.sched.dinner
+      ? ctx.coworkers.filter((c) => c.dinner).map((c) => `${escapeHtml(formatShortPersonName(c.full_name))} (${c.department})`)
+      : [];
+    const lines = [];
+    if (lunchCows.length > 0) lines.push(`<div class="hero-cow-line">☀️ <strong>Pranzo:</strong> ${lunchCows.join(', ')}</div>`);
+    if (dinnerCows.length > 0) lines.push(`<div class="hero-cow-line">🌙 <strong>Cena:</strong> ${dinnerCows.join(', ')}</div>`);
+    if (lines.length > 0) {
+      cowEl.innerHTML = `👥 <strong>Con te in turno</strong>${lines.join('')}`;
+      cowEl.classList.remove('hidden');
+    } else {
+      cowEl.classList.add('hidden');
+    }
   } else {
     cowEl.classList.add('hidden');
   }
@@ -751,9 +821,13 @@ function drawCurrentHeroCard() {
     extraBtn.classList.add('hidden');
     const hasLunch = Boolean(ctx.sched?.lunch);
     const hasDinner = Boolean(ctx.sched?.dinner);
-    const hasFreeSlot = !hasLunch || !hasDinner;
+    const lunchClosed = isRestaurantSlotClosed(ctx.dateISO, 'lunch');
+    const dinnerClosed = isRestaurantSlotClosed(ctx.dateISO, 'dinner');
+    const lunchBlocked = hasLunch || lunchClosed;
+    const dinnerBlocked = hasDinner || dinnerClosed;
+    const hasFreeSlot = !lunchBlocked || !dinnerBlocked;
 
-    // Indisponibilità consentita SOLO sugli slot non ancora assegnati (prima che escano i turni)
+    // Indisponibilità consentita SOLO sugli slot aperti e non ancora assegnati
     if (hasFreeSlot || ctx.unavail) {
       unavailBtn.classList.remove('hidden');
       if (ctx.unavail) {
@@ -764,8 +838,8 @@ function drawCurrentHeroCard() {
         unavailBtn.textContent = `🚫 Indisponibile (${slotTxt}) — modifica`;
       } else {
         unavailBtn.classList.remove('is-marked');
-        if (hasLunch && !hasDinner) unavailBtn.textContent = '🚫 Segnala indisponibilità per Cena';
-        else if (!hasLunch && hasDinner) unavailBtn.textContent = '🚫 Segnala indisponibilità per Pranzo';
+        if (lunchBlocked && !dinnerBlocked) unavailBtn.textContent = '🚫 Segnala indisponibilità per Cena';
+        else if (!lunchBlocked && dinnerBlocked) unavailBtn.textContent = '🚫 Segnala indisponibilità per Pranzo';
         else unavailBtn.textContent = '🚫 Segnala indisponibilità';
       }
     } else {
@@ -895,8 +969,12 @@ function openTodayUnavailModal() {
   if (!ctx || ctx.dateISO <= TU.todayISO()) return;
   const hasLunch = Boolean(ctx.sched?.lunch);
   const hasDinner = Boolean(ctx.sched?.dinner);
-  if (hasLunch && hasDinner && !ctx.unavail) {
-    showToast('Sei già in turno tutto il giorno: usa "Proponi scambio turno".');
+  const lunchClosed = isRestaurantSlotClosed(ctx.dateISO, 'lunch');
+  const dinnerClosed = isRestaurantSlotClosed(ctx.dateISO, 'dinner');
+  const lunchBlocked = hasLunch || lunchClosed;
+  const dinnerBlocked = hasDinner || dinnerClosed;
+  if (lunchBlocked && dinnerBlocked && !ctx.unavail) {
+    showToast(hasLunch || hasDinner ? 'Sei già in turno: usa "Proponi scambio turno".' : 'Il ristorante è chiuso in questa giornata.');
     return;
   }
   state.unavailTargetDate = ctx.dateISO;
@@ -905,17 +983,21 @@ function openTodayUnavailModal() {
 
   const chkL = $('unavail-lunch');
   const chkD = $('unavail-dinner');
-  chkL.disabled = hasLunch;
-  chkD.disabled = hasDinner;
-  chkL.checked = hasLunch ? false : (u ? Boolean(u.lunch) : true);
-  chkD.checked = hasDinner ? false : (u ? Boolean(u.dinner) : true);
+  chkL.disabled = lunchBlocked;
+  chkD.disabled = dinnerBlocked;
+  chkL.checked = lunchBlocked ? false : (u ? Boolean(u.lunch) : true);
+  chkD.checked = dinnerBlocked ? false : (u ? Boolean(u.dinner) : true);
 
   $('unavail-lunch-label').innerHTML = hasLunch
     ? '<span class="muted">☀️ Pranzo (già in turno — usa Scambio turno)</span>'
-    : '<strong>☀️ Non posso a Pranzo</strong>';
+    : lunchClosed
+      ? '<span class="muted">☀️ Pranzo (🚪 Locale chiuso)</span>'
+      : '<strong>☀️ Non posso a Pranzo</strong>';
   $('unavail-dinner-label').innerHTML = hasDinner
     ? '<span class="muted">🌙 Cena (già in turno — usa Scambio turno)</span>'
-    : '<strong>🌙 Non posso a Cena</strong>';
+    : dinnerClosed
+      ? '<span class="muted">🌙 Cena (🚪 Locale chiuso)</span>'
+      : '<strong>🌙 Non posso a Cena</strong>';
 
   $('unavail-reason').value = u?.reason || '';
   $('btn-remove-unavail').classList.toggle('hidden', !u);
@@ -1150,9 +1232,10 @@ async function renderEmployeeWeek() {
       }
     }
 
+    // Opzione A: griglia settimanale pulita con solo contatore discreto (i nomi completi sono nella Hero Card!)
     const dayCows = sc ? (cowByDate.get(iso) || []) : [];
     const cowHtml = dayCows.length > 0
-      ? `<div class="week-coworkers">👥 ${escapeHtml(dayCows.join(', '))}</div>`
+      ? `<div class="week-cow-mini">👥 ${dayCows.length}</div>`
       : '';
 
     const todayPill = iso === todayISO ? '<span class="week-today-tag">OGGI</span>' : '';
@@ -1905,13 +1988,17 @@ function renderDeptScheduleTable(containerId, statsId, deptKey, emps, days, sche
     const noticeBadge = dayNotice ? ' <span class="badge badge-warn" title="Avviso presente">📢</span>' : '';
     const todayBadge = iso === todayISO ? ' <span class="badge badge-open">Oggi</span>' : '';
 
+    const lunchClosed = isRestaurantSlotClosed(iso, 'lunch');
+    const dinnerClosed = isRestaurantSlotClosed(iso, 'dinner');
     const covMini = `<span class="sched-cov-mini">☀️${lunchPills.length} • 🌙${dinnerPills.length}</span>`;
+    const lunchEmptyHtml = lunchClosed ? '<span class="sched-closed-badge">🚪 Chiuso</span>' : '<span class="sched-empty">—</span>';
+    const dinnerEmptyHtml = dinnerClosed ? '<span class="sched-closed-badge">🚪 Chiuso</span>' : '<span class="sched-empty">—</span>';
 
     return `
       <tr class="sched-row ${iso === todayISO ? 'today' : ''}" data-open-sched-day="${iso}" data-sched-dept="${deptKey}">
         <td class="sched-day-col">${formatDayLabel(iso)}${todayBadge}${noticeBadge}${covMini}</td>
-        <td><div class="sched-pills-wrap">${lunchPills.length ? lunchPills.join('') : '<span class="sched-empty">—</span>'}</div></td>
-        <td><div class="sched-pills-wrap">${dinnerPills.length ? dinnerPills.join('') : '<span class="sched-empty">—</span>'}</div></td>
+        <td><div class="sched-pills-wrap">${lunchPills.length ? lunchPills.join('') : lunchEmptyHtml}</div></td>
+        <td><div class="sched-pills-wrap">${dinnerPills.length ? dinnerPills.join('') : dinnerEmptyHtml}</div></td>
       </tr>
     `;
   }).join('');
@@ -1981,8 +2068,8 @@ async function openSchedDayModal(dateISO, deptKey) {
     const sc = schedMap.get(emp.id);
     const lOn = Boolean(sc?.eff_lunch);
     const dOn = Boolean(sc?.eff_dinner);
-    const lStart = TU.formatTimeShort(sc?.eff_lunch_start || '10:00');
-    const dStart = TU.formatTimeShort(sc?.eff_dinner_start || '18:30');
+    const lStart = TU.formatTimeShort(sc?.eff_lunch_start || getDefaultSlotStart('lunch'));
+    const dStart = TU.formatTimeShort(sc?.eff_dinner_start || getDefaultSlotStart('dinner'));
 
     const lunchTimeSelect = lOn
       ? `<select class="sched-time-select" title="Orario inizio Pranzo"
@@ -4168,13 +4255,45 @@ function bindEvents() {
       $('prof-rate-val').textContent = `${TU.formatEur(u.hourly_rate || 0)}/h`;
     }
 
-    // Impostazioni
-    $('chk-dark-theme').checked = document.documentElement.classList.contains('dark-theme');
-    $('chk-large-text').checked = document.documentElement.classList.contains('large-text');
+    // Impostazioni (Tema 3 scelte, Testo 3 livelli, Privacy, Swipe, Animazioni, Calendario .ics, Orari Ristorante)
+    const themeMode = localStorage.getItem('vikos_theme_mode') || (document.documentElement.classList.contains('dark-theme') ? 'dark' : 'light');
+    applyThemePreference(themeMode);
+    const textScale = localStorage.getItem('vikos_text_scale') || (document.documentElement.classList.contains('xlarge-text') ? 'xlarge' : document.documentElement.classList.contains('large-text') ? 'large' : 'normal');
+    applyTextScale(textScale);
+
+    $('chk-privacy-mode').checked = document.documentElement.classList.contains('privacy-mode');
+    $('chk-page-swipe').checked = localStorage.getItem('vikos_page_swipe') !== '0';
+    $('chk-reduce-motion').checked = document.documentElement.classList.contains('reduce-motion');
+
     const isAdmin = u.role === 'admin';
+    const isSuper = u.role === 'super';
+    $('prof-emp-calendar-box').classList.toggle('hidden', isAdmin);
     $('prof-admin-start-box').classList.toggle('hidden', !isAdmin);
+    $('prof-super-start-box').classList.toggle('hidden', !isSuper);
+    $('restaurant-settings-form').classList.toggle('hidden', !isAdmin);
+
     if (isAdmin) {
       $('sel-admin-start-tab').value = localStorage.getItem('vikos_admin_start_tab') === 'schedule' ? 'schedule' : 'summary';
+      // Popola orari predefiniti e chiusure settimanali (Lun..Dom, Pranzo/Cena separati)
+      const rs = state.restaurantSettings || { default_lunch_start: '10:00', default_dinner_start: '18:30', closed_slots: {} };
+      $('rest-def-lunch').innerHTML = SCHED_LUNCH_OPTS.map((t) => `<option value="${t}" ${t === rs.default_lunch_start ? 'selected' : ''}>${t}</option>`).join('');
+      $('rest-def-dinner').innerHTML = SCHED_DINNER_OPTS.map((t) => `<option value="${t}" ${t === rs.default_dinner_start ? 'selected' : ''}>${t}</option>`).join('');
+      const fullWeekNames = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
+      $('rest-closures-grid').innerHTML = fullWeekNames.map((dayName, idx) => {
+        const cl = rs.closed_slots?.[String(idx)] || {};
+        return `
+          <div class="closure-row">
+            <span class="closure-day-name">${dayName}</span>
+            <div class="closure-checks">
+              <label><input type="checkbox" data-close-day="${idx}" data-close-slot="lunch" ${cl.lunch ? 'checked' : ''} /> ☀️ Pranzo</label>
+              <label><input type="checkbox" data-close-day="${idx}" data-close-slot="dinner" ${cl.dinner ? 'checked' : ''} /> 🌙 Cena</label>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+    if (isSuper) {
+      $('sel-super-start-tab').value = localStorage.getItem('vikos_super_start_tab') === 'schedule' ? 'schedule' : 'mine';
     }
 
     // Sicurezza
@@ -4253,6 +4372,7 @@ function bindEvents() {
 
     document.addEventListener('touchstart', (e) => {
       if (!state.user || e.touches.length !== 1) return;
+      if (localStorage.getItem('vikos_page_swipe') === '0') return;
       if ($('app-view').classList.contains('hidden')) return;
       if (!$('app-drawer').classList.contains('hidden')) return;
       if (document.querySelector('.modal:not(.hidden)')) return;
@@ -4301,24 +4421,151 @@ function bindEvents() {
     }, { passive: true });
   })();
 
-  $('chk-dark-theme').addEventListener('change', (e) => {
-    const on = e.target.checked;
-    document.documentElement.classList.toggle('dark-theme', on);
-    localStorage.setItem('vikos_dark_theme', on ? '1' : '0');
-    showToast(on ? 'Tema scuro attivato!' : 'Tema chiaro ripristinato.');
+  // Tema a 3 scelte (Chiaro / Scuro / Auto)
+  document.querySelectorAll('[data-theme-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.getAttribute('data-theme-mode');
+      localStorage.setItem('vikos_theme_mode', mode);
+      applyThemePreference(mode);
+      showToast(mode === 'dark' ? 'Tema scuro attivato!' : mode === 'auto' ? 'Tema automatico attivo!' : 'Tema chiaro attivato!');
+    });
   });
 
-  $('chk-large-text').addEventListener('change', (e) => {
+  // Dimensione testo a 3 livelli (Normale / Grande A+ / Extra A++)
+  document.querySelectorAll('[data-text-scale]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const scale = btn.getAttribute('data-text-scale');
+      localStorage.setItem('vikos_text_scale', scale);
+      applyTextScale(scale);
+      syncColumnTop();
+      showToast(scale === 'xlarge' ? 'Testo Extra Grande (A++) attivo!' : scale === 'large' ? 'Testo Grande (A+) attivo!' : 'Testo normale ripristinato.');
+    });
+  });
+
+  $('chk-privacy-mode').addEventListener('change', (e) => {
     const on = e.target.checked;
-    document.documentElement.classList.toggle('large-text', on);
-    localStorage.setItem('vikos_large_text', on ? '1' : '0');
-    syncColumnTop();
-    showToast(on ? 'Testo grande attivato!' : 'Testo normale ripristinato.');
+    document.documentElement.classList.toggle('privacy-mode', on);
+    localStorage.setItem('vikos_privacy_mode', on ? '1' : '0');
+    showToast(on ? 'Modalità Privacy attiva (importi sfocati).' : 'Importi nuovamente visibili.');
+  });
+
+  $('chk-page-swipe').addEventListener('change', (e) => {
+    const on = e.target.checked;
+    localStorage.setItem('vikos_page_swipe', on ? '1' : '0');
+    showToast(on ? 'Swipe laterale attivo.' : 'Swipe laterale disattivato.');
+  });
+
+  $('chk-reduce-motion').addEventListener('change', (e) => {
+    const on = e.target.checked;
+    document.documentElement.classList.toggle('reduce-motion', on);
+    localStorage.setItem('vikos_reduce_motion', on ? '1' : '0');
+    showToast(on ? 'Animazioni ridotte attive.' : 'Animazioni normali ripristinate.');
   });
 
   $('sel-admin-start-tab').addEventListener('change', (e) => {
     localStorage.setItem('vikos_admin_start_tab', e.target.value);
     showToast('Schermata di apertura salvata!');
+  });
+
+  $('sel-super-start-tab').addEventListener('change', (e) => {
+    localStorage.setItem('vikos_super_start_tab', e.target.value);
+    showToast('Schermata di apertura salvata!');
+  });
+
+  // Dipendente / Super: esporta i prossimi turni pubblicati in file .ics (Google / Apple Calendar)
+  $('btn-export-ics').addEventListener('click', async () => {
+    if (!state.user) return;
+    await withLoading($('btn-export-ics'), 'Preparazione...', async () => {
+      try {
+        const startISO = TU.todayISO();
+        const endDate = new Date();
+        endDate.setDate(endDate.getDate() + 35);
+        const endISO = TU.toDateISO(endDate);
+        const sched = await db.getUserScheduledRange(state.user.id, startISO, endISO);
+        const events = [];
+        const pad2 = (n) => String(n).padStart(2, '0');
+        const fmtIcsDt = (iso, hhmm, addHours = 0) => {
+          const [y, m, d] = iso.split('-').map(Number);
+          const [hh, mm] = (hhmm || '10:00').split(':').map(Number);
+          const dt = new Date(y, m - 1, d, hh + addHours, mm);
+          return `${dt.getFullYear()}${pad2(dt.getMonth() + 1)}${pad2(dt.getDate())}T${pad2(dt.getHours())}${pad2(dt.getMinutes())}00`;
+        };
+        const stamp = fmtIcsDt(startISO, '00:00');
+        for (const sc of sched) {
+          if (sc.lunch) {
+            const st = TU.formatTimeShort(sc.lunch_start || getDefaultSlotStart('lunch'));
+            events.push([
+              'BEGIN:VEVENT',
+              `UID:vikos-lunch-${sc.work_date}-${state.user.id}@vikosturni`,
+              `DTSTAMP:${stamp}`,
+              `DTSTART:${fmtIcsDt(sc.work_date, st, 0)}`,
+              `DTEND:${fmtIcsDt(sc.work_date, st, 4)}`,
+              'SUMMARY:☀️ Turno Pranzo — Vikos',
+              'DESCRIPTION:Turno Pranzo pubblicato su Vikos Turni',
+              'BEGIN:VALARM', 'TRIGGER:-PT60M', 'ACTION:DISPLAY', 'DESCRIPTION:Turno Pranzo Vikos tra 1 ora', 'END:VALARM',
+              'END:VEVENT'
+            ].join('\r\n'));
+          }
+          if (sc.dinner) {
+            const st = TU.formatTimeShort(sc.dinner_start || getDefaultSlotStart('dinner'));
+            events.push([
+              'BEGIN:VEVENT',
+              `UID:vikos-dinner-${sc.work_date}-${state.user.id}@vikosturni`,
+              `DTSTAMP:${stamp}`,
+              `DTSTART:${fmtIcsDt(sc.work_date, st, 0)}`,
+              `DTEND:${fmtIcsDt(sc.work_date, st, 5)}`,
+              'SUMMARY:🌙 Turno Cena — Vikos',
+              'DESCRIPTION:Turno Cena pubblicato su Vikos Turni',
+              'BEGIN:VALARM', 'TRIGGER:-PT60M', 'ACTION:DISPLAY', 'DESCRIPTION:Turno Cena Vikos tra 1 ora', 'END:VALARM',
+              'END:VEVENT'
+            ].join('\r\n'));
+          }
+        }
+        if (events.length === 0) {
+          showToast('Nessun turno futuro pubblicato da esportare.');
+          return;
+        }
+        const ics = [
+          'BEGIN:VCALENDAR',
+          'VERSION:2.0',
+          'PRODID:-//Vikos Turni//IT',
+          'CALSCALE:GREGORIAN',
+          ...events,
+          'END:VCALENDAR'
+        ].join('\r\n');
+        downloadTextFile(`turni_vikos_${startISO}.ics`, ics, 'text/calendar;charset=utf-8;');
+        showToast(`${events.length} turni esportati! Apri il file per aggiungerli al calendario.`);
+      } catch (err) {
+        showToast('Errore export calendario: ' + err.message);
+      }
+    });
+  });
+
+  // Capo: salva orari predefiniti & chiusure Pranzo/Cena del ristorante
+  $('restaurant-settings-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const closedSlots = {};
+    document.querySelectorAll('[data-close-day]').forEach((cb) => {
+      const day = cb.getAttribute('data-close-day');
+      const slot = cb.getAttribute('data-close-slot');
+      if (!closedSlots[day]) closedSlots[day] = { lunch: false, dinner: false };
+      closedSlots[day][slot] = cb.checked;
+    });
+    await withLoading($('btn-save-rest-settings'), 'Salvataggio...', async () => {
+      try {
+        state.restaurantSettings = await db.saveRestaurantSettings({
+          default_lunch_start: $('rest-def-lunch').value,
+          default_dinner_start: $('rest-def-dinner').value,
+          closed_slots: closedSlots
+        });
+        showToast('Orari e chiusure del Vikos salvati!');
+        if (state.user?.role === 'admin' && state.activeAdminTab === 'schedule') {
+          await renderAdminSchedule();
+        }
+      } catch (err) {
+        showToast('Errore: ' + err.message);
+      }
+    });
   });
 
   $('profile-pass-form').addEventListener('submit', async (e) => {

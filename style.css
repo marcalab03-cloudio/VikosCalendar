@@ -24,7 +24,45 @@
 }
 
 html.large-text {
-  font-size: 118%;
+  font-size: 116%;
+}
+
+html.xlarge-text {
+  font-size: 128%;
+}
+
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Modalità Privacy: sfoca tutti gli importi in Euro a schermo */
+html.privacy-mode #emp-kpi-earn,
+html.privacy-mode #emp-kpi-rate,
+html.privacy-mode #emp-ann-earn,
+html.privacy-mode #emp-ann-earn-sub,
+html.privacy-mode #adm-kpi-total,
+html.privacy-mode #ann-kpi-total,
+html.privacy-mode #ann-kpi-avg-rate,
+html.privacy-mode #prof-rate-val,
+html.privacy-mode .day-earn,
+html.privacy-mode .summary-total-eur,
+html.privacy-mode .pay-big-box,
+html.privacy-mode .emp-payment-banner,
+html.privacy-mode .detail-totals {
+  filter: blur(7px);
+  user-select: none;
+  transition: filter 0.15s ease;
+}
+
+html.privacy-mode #emp-kpi-earn:active,
+html.privacy-mode .summary-total-eur:active,
+html.privacy-mode .pay-big-box:active {
+  filter: none;
 }
 
 body {
@@ -3427,6 +3465,109 @@ html.dark-theme .yoy-flat { background: #2e2930; color: #d1c5cc; }
 html.dark-theme .ann-split-box { background: var(--surface-2); border-color: var(--border); }
 html.dark-theme .ann-bar-track { background: #261b21; border-color: #462b38; }
 html.dark-theme .ann-bar-fill { background: linear-gradient(180deg, #df5274 0%, #8f213d 100%); }
+
+/* Segmented controls (Tema 3 scelte, Testo 3 livelli) & Chiusure ristorante */
+.seg-control {
+  display: grid;
+  gap: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+}
+
+.seg-control.seg-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 700;
+  padding: 9px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.seg-btn.active {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.settings-divider {
+  height: 1px;
+  background: var(--primary-soft-border);
+  margin: 2px 0;
+}
+
+.closures-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.closure-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 7px 10px;
+  font-size: 0.86rem;
+}
+
+.closure-day-name {
+  font-weight: 700;
+  min-width: 78px;
+}
+
+.closure-checks {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.closure-checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+
+.closure-checks input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--danger);
+}
+
+.sched-closed-badge {
+  display: inline-block;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px dashed var(--border);
+  border-radius: 7px;
+  padding: 2px 8px;
+}
+
+.week-cow-mini {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.hero-cow-line {
+  margin-top: 3px;
+  font-size: 0.85rem;
+}
 
 /* Responsive */
 @media (max-width: 680px) {
