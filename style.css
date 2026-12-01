@@ -94,6 +94,35 @@ body {
   flex-wrap: wrap;
 }
 
+/* Banner Aggiornamento Automatico PWA */
+.update-banner {
+  background: #14532d;
+  color: #ffffff;
+  padding: 9px 14px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn-update-now {
+  background: #ffffff;
+  color: #14532d;
+  border: none;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-update-now:hover {
+  background: #dcfce7;
+}
+
 /* Fregio a Greca (Meandro Greco continuo in SVG amaranto e bianco) */
 .greek-meander-strip {
   height: 12px;
@@ -1855,6 +1884,50 @@ body {
 
 .adm-day-emp-row:hover {
   background: #fdf7f8;
+}
+
+/* Footer discreto + supporto WhatsApp */
+.app-footer,
+.auth-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--muted);
+  padding: 12px 16px 28px;
+}
+
+.auth-footer {
+  padding: 16px 0 2px;
+  margin-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.btn-link-muted {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--primary);
+  font-size: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.btn-link-muted:hover {
+  color: var(--primary-hover);
+}
+
+.btn-whatsapp {
+  background: #15803d;
+  color: #ffffff;
+}
+
+.btn-whatsapp:hover {
+  background: #166534;
 }
 
 /* Responsive */

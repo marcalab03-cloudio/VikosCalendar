@@ -30,7 +30,9 @@ const state = {
   detailShifts: [],
   detailBaseEuro: 0,
   detailTotalHours: 0,
-  editEmpId: null
+  editEmpId: null,
+  lastAppError: null,
+  waitingSw: null
 };
 
 // --- Utilità DOM ---
@@ -248,6 +250,23 @@ async function initApp() {
   window.addEventListener('scroll', syncColumnTop, { passive: true });
   window.addEventListener('resize', syncColumnTop, { passive: true });
 
+  // Cattura silenziosa dell'ultimo errore JS (allegato automaticamente se l'utente segnala un problema)
+  window.addEventListener('error', (ev) => {
+    const msg = ev?.message || 'Errore JS';
+    const where = ev?.filename ? `${ev.filename.split('/').pop()}:${ev.lineno || 0}` : '';
+    state.lastAppError = `${msg}${where ? ` (${where})` : ''}`.slice(0, 180);
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev?.reason?.message || String(ev?.reason || 'Promise rifiutata');
+    state.lastAppError = reason.slice(0, 180);
+  });
+
+  // Mostra versione app nei footer
+  const appVer = `v${window.APP_CONFIG?.APP_VERSION || '1.0.0'}`;
+  document.querySelectorAll('.app-version-label').forEach((el) => {
+    el.textContent = appVer;
+  });
+
   // Gestisce il ritorno dal link email "Password dimenticata" di Supabase
   db.onPasswordRecovery(() => {
     $('recovery-error').classList.add('hidden');
@@ -255,8 +274,42 @@ async function initApp() {
     openModal('recovery-modal');
   });
 
+  // Service Worker + Banner automatico "Nuova versione disponibile"
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    let reloadingForUpdate = false;
+    const showUpdateBanner = (worker) => {
+      if (!worker) return;
+      state.waitingSw = worker;
+      $('update-banner').classList.remove('hidden');
+      syncColumnTop();
+    };
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (reloadingForUpdate) return;
+      reloadingForUpdate = true;
+      window.location.reload();
+    });
+
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        showUpdateBanner(reg.waiting);
+      }
+      reg.addEventListener('updatefound', () => {
+        const newWorker = reg.installing;
+        if (!newWorker) return;
+        newWorker.addEventListener('statechange', () => {
+          if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+            showUpdateBanner(newWorker);
+          }
+        });
+      });
+      // Ricontrolla aggiornamenti ogni volta che l'utente riapre l'app dal telefono
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          reg.update().catch(() => {});
+        }
+      });
+    }).catch(() => {});
   }
 
   if (db.isDemo) {
@@ -3137,6 +3190,79 @@ function bindEvents() {
     } catch (err) {
       showToast('Errore: ' + err.message);
     }
+  });
+
+  // Aggiornamento immediato PWA dal banner
+  $('btn-apply-update').addEventListener('click', () => {
+    if (state.waitingSw) {
+      state.waitingSw.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+  });
+
+  // Apertura modale "Segnala un problema" (WhatsApp sviluppatore)
+  document.querySelectorAll('[data-open-support]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $('support-form').reset();
+      openModal('support-modal');
+    });
+  });
+
+  $('support-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const category = $('support-category').value;
+    const message = $('support-message').value.trim();
+    if (!message) return;
+
+    const cfg = window.APP_CONFIG || {};
+    const appVer = `v${cfg.APP_VERSION || '1.0.0'}`;
+    const mode = db.isDemo ? 'Demo' : 'Live';
+    const u = state.user;
+    const userLine = u
+      ? `${u.full_name} (${u.role === 'admin' ? 'Capo / Admin' : u.role === 'super' ? 'Super' : 'Dipendente'} - ${(u.department || '').toUpperCase()})`
+      : 'Non autenticato (schermata accesso)';
+
+    // Determina schermata attiva per contesto immediato
+    let screenName = 'Accesso';
+    if (u) {
+      if (u.role === 'admin') {
+        const activeTab = document.querySelector('#admin-view .admin-nav .tab-btn.active');
+        screenName = activeTab ? `Admin > ${activeTab.textContent.trim()}` : 'Admin';
+      } else {
+        const activeTab = document.querySelector('#emp-nav .tab-btn.active');
+        screenName = activeTab ? `Dipendente > ${activeTab.textContent.trim()}` : 'Dipendente';
+      }
+    }
+
+    const ua = navigator.userAgent || '';
+    const os = /Android/i.test(ua) ? 'Android'
+      : /iPhone|iPad|iPod/i.test(ua) ? 'iOS'
+      : /Windows/i.test(ua) ? 'Windows'
+      : /Mac/i.test(ua) ? 'Mac'
+      : 'Altro';
+    const deviceLine = `${os} (${window.innerWidth}x${window.innerHeight})`;
+
+    const lines = [
+      '🆘 *Segnalazione Vikos Turni*',
+      `• Tipo: ${category}`,
+      `• Utente: ${userLine}`,
+      `• Versione: ${appVer} (${mode})`,
+      `• Schermata: ${screenName}`,
+      `• Dispositivo: ${deviceLine}`
+    ];
+    if (state.lastAppError) {
+      lines.push(`• Ultimo errore tecnico: ${state.lastAppError}`);
+    }
+    lines.push('');
+    lines.push('*Messaggio:*');
+    lines.push(message);
+
+    const phone = String(cfg.SUPPORT_WHATSAPP || '').replace(/\D/g, '');
+    const waUrl = `https://wa.me/${phone}?text=${encodeURIComponent(lines.join('\n'))}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    closeModal('support-modal');
+    showToast('Apertura WhatsApp con il messaggio pronto!');
   });
 
   // Chiusura modali (bottone X, Annulla o click sullo sfondo)

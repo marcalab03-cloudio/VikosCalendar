@@ -28,6 +28,12 @@
     <button id="btn-reset-demo" class="btn-link-light" title="Ripristina dati demo iniziali">Ripristina demo</button>
   </div>
 
+  <!-- Banner Aggiornamento Automatico PWA -->
+  <div id="update-banner" class="update-banner no-print hidden">
+    <span>✨ Nuova versione dell'app disponibile!</span>
+    <button type="button" id="btn-apply-update" class="btn-update-now">🔄 Aggiorna ora</button>
+  </div>
+
   <!-- ====================================================================== -->
   <!-- SCHERMATA AUTENTICAZIONE (Login + Registrazione con Codice Invito)     -->
   <!-- ====================================================================== -->
@@ -122,6 +128,12 @@
           <button type="button" class="btn btn-secondary" data-demo-email="luca@vikos.demo">👨‍🍳 Luca (Cucina)</button>
         </div>
         <p class="muted small-text">Password demo per tutti: <code>demo123</code></p>
+      </div>
+
+      <div class="auth-footer">
+        <span class="app-version-label">v1.0.0</span>
+        <span>•</span>
+        <button type="button" class="btn-link-muted" data-open-support>🆘 Hai problemi ad accedere? Segnala</button>
       </div>
     </div>
   </main>
@@ -496,6 +508,12 @@
         </div>
       </section>
     </main>
+
+    <footer class="app-footer no-print">
+      <span>Vikos Turni <span class="app-version-label">v1.0.0</span></span>
+      <span>•</span>
+      <button type="button" class="btn-link-muted" data-open-support>🆘 Segnala un problema</button>
+    </footer>
   </div>
 
   <!-- ====================================================================== -->
@@ -819,6 +837,44 @@
         <div class="modal-actions">
           <div class="spacer"></div>
           <button type="submit" id="btn-save-recovery" class="btn btn-primary">Aggiorna password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODALE: SEGNALA UN PROBLEMA (WhatsApp Sviluppatore)                    -->
+  <!-- ====================================================================== -->
+  <div id="support-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-box">
+      <div class="modal-header">
+        <div>
+          <h3>🆘 Segnala un problema</h3>
+          <div class="muted small-text">Apre WhatsApp con il messaggio già pronto per lo sviluppatore</div>
+        </div>
+        <button type="button" class="btn-close" data-close-modal="support-modal">&times;</button>
+      </div>
+      <form id="support-form" class="stack">
+        <label class="field">
+          <span>Che tipo di richiesta è?</span>
+          <select id="support-category">
+            <option value="Qualcosa non funziona">🐛 Qualcosa non funziona</option>
+            <option value="Non trovo una funzione / Aiuto">❓ Non trovo una funzione / Aiuto</option>
+            <option value="Suggerimento">💡 Suggerimento per migliorare l'app</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Spiega brevemente cosa è successo</span>
+          <textarea id="support-message" rows="4" required placeholder="Es. Ho provato a salvare il turno di ieri ma non me lo fa confermare..."></textarea>
+        </label>
+        <p class="muted small-text" style="margin:0;">
+          ℹ️ Verranno allegati automaticamente nome, versione dell'app e tipo di telefono per aiutarmi a risolvere prima.
+        </p>
+        <div class="modal-actions">
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary" data-close-modal="support-modal">Annulla</button>
+          <button type="submit" class="btn btn-whatsapp">💬 Invia su WhatsApp</button>
         </div>
       </form>
     </div>
