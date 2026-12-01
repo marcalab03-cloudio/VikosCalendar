@@ -33,6 +33,7 @@ const state = {
   editEmpId: null,
   lastAppError: null,
   waitingSw: null,
+  updateDeferredUntil: 0,
   swReg: null,
   deferredInstallPrompt: null,
   swapTargetCtx: null,
@@ -174,8 +175,29 @@ function openModal(id) {
   $(id).classList.remove('hidden');
 }
 
+function isUserBusyEditing() {
+  const otherModalOpen = Array.from(document.querySelectorAll('.modal:not(.hidden)'))
+    .some((m) => m.id !== 'update-modal');
+  if (otherModalOpen) return true;
+  const drawer = $('app-drawer');
+  if (drawer && !drawer.classList.contains('hidden')) return true;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return false;
+}
+
+function maybeShowUpdateModal(force = false) {
+  if (!state.waitingSw) return;
+  if (!force && Date.now() < (state.updateDeferredUntil || 0)) return;
+  if (isUserBusyEditing()) return;
+  $('update-modal').classList.remove('hidden');
+}
+
 function closeModal(id) {
   $(id).classList.add('hidden');
+  if (id !== 'update-modal' && state.waitingSw) {
+    setTimeout(() => maybeShowUpdateModal(false), 350);
+  }
 }
 
 // --- Popolamento tendine orari (step 15 min) ---
@@ -300,13 +322,13 @@ async function initApp() {
     openModal('recovery-modal');
   });
 
-  // Service Worker + Pop-up semi-forzato "Aggiornamento disponibile"
+  // Service Worker + Pop-up semi-forzato "Aggiornamento disponibile" (non interrompe mai chi sta inserendo dati)
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     let reloadingForUpdate = false;
     const showUpdateModal = (worker) => {
       if (!worker) return;
       state.waitingSw = worker;
-      $('update-modal').classList.remove('hidden');
+      maybeShowUpdateModal(false);
     };
 
     navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -334,7 +356,7 @@ async function initApp() {
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
           reg.update().catch(() => {});
-          if (state.waitingSw) showUpdateModal(state.waitingSw);
+          if (state.waitingSw) maybeShowUpdateModal(true);
         }
       });
     }).catch(() => {});
@@ -3633,15 +3655,12 @@ function bindEvents() {
     }
   });
 
-  // Rimanda temporaneamente il pop-up (si ripresenta dopo 60 secondi o al rientro sull'app)
+  // Rimanda temporaneamente il pop-up (si ripresenta dopo 60 secondi appena non ci sono modali aperti)
   $('btn-defer-update').addEventListener('click', () => {
     $('update-modal').classList.add('hidden');
+    state.updateDeferredUntil = Date.now() + 60000;
     showToast('Ricordati di aggiornare appena finisci!');
-    setTimeout(() => {
-      if (state.waitingSw && !document.querySelector('.modal:not(.hidden)')) {
-        $('update-modal').classList.remove('hidden');
-      }
-    }, 60000);
+    setTimeout(() => maybeShowUpdateModal(false), 60500);
   });
 
   // Apertura modale "Segnala un problema" (WhatsApp sviluppatore)
@@ -4132,8 +4151,8 @@ function bindEvents() {
   document.querySelectorAll('.modal-backdrop').forEach((bg) => {
     bg.addEventListener('click', () => {
       const modal = bg.closest('.modal');
-      if (modal && modal.id === 'update-modal') return; // il pop-up aggiornamento non si chiude cliccando fuori
-      modal.classList.add('hidden');
+      if (!modal || modal.id === 'update-modal') return; // il pop-up aggiornamento non si chiude cliccando fuori
+      closeModal(modal.id);
     });
   });
 }
