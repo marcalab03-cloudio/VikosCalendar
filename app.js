@@ -2617,7 +2617,7 @@ async function renderAdminAnnual() {
     await renderAdminSummary();
   });
 
-  // 2. Analisi costi e squadra (3 box puliti: Reparti, Pagamenti, Straordinari)
+  // 2. Analisi costi e squadra (2 box puliti: Reparti e Pagamenti)
   const deptTot = cucinaEuro + salaEuro + altroEuro;
   const cucPct = deptTot > 0 ? Math.round((cucinaEuro / deptTot) * 100) : 0;
   const salPct = deptTot > 0 ? Math.round((salaEuro / deptTot) * 100) : 0;
@@ -2626,10 +2626,6 @@ async function renderAdminAnnual() {
   const payTot = yearPaidEuro + yearUnpaidEuro;
   const paidPct = payTot > 0 ? Math.round((yearPaidEuro / payTot) * 100) : 0;
   const unpaidPct = payTot > 0 ? 100 - paidPct : 0;
-
-  const regEuro = Math.max(0, yearEuro - extraEuro);
-  const extraPct = yearEuro > 0 ? Math.round((extraEuro / yearEuro) * 100) : 0;
-  const regPct = yearEuro > 0 ? 100 - extraPct : 0;
 
   $('ann-splits-grid').innerHTML = `
     <div class="ann-split-box">
@@ -2654,18 +2650,6 @@ async function renderAdminAnnual() {
       <div class="ann-split-legend">
         <span>✅ Pagato: <strong>${TU.formatEur(yearPaidEuro)}</strong> (${paidPct}%)</span>
         <span>⏳ Da pagare: <strong>${TU.formatEur(yearUnpaidEuro)}</strong></span>
-      </div>
-    </div>
-
-    <div class="ann-split-box" style="grid-column:1 / -1;">
-      <div class="ann-split-title">⚡ Turni Straordinari vs Regolari</div>
-      <div class="ann-split-bar">
-        <div class="ann-split-seg seg-regular" style="width:${regPct}%;"></div>
-        <div class="ann-split-seg seg-extra" style="width:${extraPct}%;"></div>
-      </div>
-      <div class="ann-split-legend">
-        <span>🗓️ Regolari: <strong>${TU.formatEur(regEuro)}</strong> (${regPct}%)</span>
-        <span>⚡ Extra: <strong>${TU.formatEur(extraEuro)}</strong> (${extraHours.toFixed(1)}h)</span>
       </div>
     </div>
   `;
