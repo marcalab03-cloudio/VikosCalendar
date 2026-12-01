@@ -1,20 +1,22 @@
 :root {
-  --bg: #f4f6f9;
+  --bg: #faf6f7;
   --surface: #ffffff;
-  --border: #e2e8f0;
-  --text: #0f172a;
-  --muted: #64748b;
-  --primary: #1e3a5f;
-  --primary-hover: #162c49;
-  --accent: #0284c7;
+  --border: #eadadd;
+  --text: #231218;
+  --muted: #6d555d;
+  --primary: #7a1c33;
+  --primary-hover: #5c1325;
+  --accent: #9b2643;
+  --primary-soft: #fdf2f4;
+  --primary-soft-border: #e5b7c2;
   --success: #15803d;
   --success-bg: #dcfce7;
   --warn: #b45309;
   --warn-bg: #fef3c7;
-  --danger: #dc2626;
+  --danger: #b91c1c;
   --danger-bg: #fee2e2;
-  --radius: 12px;
-  --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  --radius: 14px;
+  --shadow: 0 3px 12px rgba(122, 28, 51, 0.08);
 }
 
 * {
@@ -49,8 +51,8 @@ body {
 
 /* Demo Banner */
 .demo-banner {
-  background: #0f172a;
-  color: #f8fafc;
+  background: #3d0c19;
+  color: #fdf2f4;
   padding: 8px 14px;
   font-size: 0.85rem;
   display: flex;
@@ -58,6 +60,37 @@ body {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+/* Fregio a Greca (Meandro Greco continuo in SVG amaranto e bianco) */
+.greek-meander-strip {
+  height: 12px;
+  width: 100%;
+  background-color: #ffffff;
+  border-bottom: 1px solid var(--border);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='12' viewBox='0 0 24 12'%3E%3Cpath d='M0 10 H10 V2 H22 V8 H14 V5 H18 V6 H16 V4 H20 V10 H24 M0 2 H6 V8 H2 V5 H4' fill='none' stroke='%237a1c33' stroke-width='1.5' stroke-linecap='square'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+  background-position: center;
+}
+
+.brand-serif {
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: 1.5px;
+}
+
+.brand-temple-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.greek-pillar {
+  width: 34px;
+  height: 70px;
+  color: var(--primary);
+  opacity: 0.85;
+  flex-shrink: 0;
 }
 
 .btn-link-light {
@@ -84,9 +117,15 @@ body {
   max-width: 420px;
   background: var(--surface);
   border-radius: 16px;
-  padding: 28px 24px;
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+  padding: 0 24px 28px;
+  overflow: hidden;
+  box-shadow: 0 12px 34px rgba(122, 28, 51, 0.12);
   border: 1px solid var(--border);
+}
+
+.auth-card .greek-meander-strip {
+  margin: 0 -24px 20px;
+  width: calc(100% + 48px);
 }
 
 .brand-header {
@@ -176,9 +215,9 @@ body {
 }
 
 .info-box {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1e40af;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-soft-border);
+  color: var(--primary);
   padding: 10px 12px;
   border-radius: 9px;
   font-size: 0.88rem;
@@ -251,7 +290,7 @@ body {
   background: var(--accent);
   color: #fff;
 }
-.btn-accent:hover { background: #0369a1; }
+.btn-accent:hover { background: var(--primary); }
 
 .link-btn {
   background: none;
@@ -300,8 +339,8 @@ body {
 }
 
 .pay-big-box {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-soft-border);
   color: var(--primary);
   border-radius: 12px;
   padding: 14px;
@@ -342,10 +381,10 @@ body {
 .btn-primary:hover { background: var(--primary-hover); }
 
 .btn-secondary {
-  background: #e2e8f0;
-  color: var(--text);
+  background: #f3e8eb;
+  color: var(--primary);
 }
-.btn-secondary:hover { background: #cbd5e1; }
+.btn-secondary:hover { background: #e7d4d9; }
 
 .btn-danger {
   background: var(--danger-bg);
@@ -392,7 +431,7 @@ body {
 
 /* Topbar */
 .topbar {
-  background: var(--primary);
+  background: linear-gradient(135deg, #681529 0%, #8f213d 100%);
   color: #fff;
   padding: 12px 18px;
   display: flex;
@@ -401,7 +440,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 20;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+  box-shadow: 0 2px 10px rgba(104, 21, 41, 0.2);
 }
 
 .topbar-left {
@@ -469,7 +508,7 @@ body {
 }
 
 .kpi-card.highlight {
-  background: linear-gradient(135deg, #1e3a5f 0%, #0369a1 100%);
+  background: linear-gradient(135deg, #681529 0%, #9b2643 100%);
   color: #fff;
   border: none;
 }
@@ -559,7 +598,7 @@ body {
 }
 
 .day-row.has-shift {
-  background: #f0f9ff;
+  background: var(--primary-soft);
 }
 
 .day-main {
@@ -607,7 +646,7 @@ body {
   font-weight: 600;
 }
 
-.badge-open { background: #e0f2fe; color: #0369a1; }
+.badge-open { background: #fce7ec; color: #7a1c33; }
 .badge-lock { background: #e2e8f0; color: #475569; }
 .badge-sala { background: #fef3c7; color: #92400e; }
 .badge-cucina { background: #fee2e2; color: #991b1b; }
@@ -776,13 +815,21 @@ body {
   }
 }
 
-/* Hero Card di Oggi (Dipendente) */
+/* Hero Card di Oggi (Dipendente) — Amaranto con filigrana di colonne greche */
 .today-hero {
-  background: linear-gradient(135deg, #1e3a5f 0%, #0369a1 100%);
+  position: relative;
+  overflow: hidden;
+  background-color: #7a1c33;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='220' viewBox='0 0 120 220'%3E%3Cg fill='%23ffffff' fill-opacity='0.11'%3E%3Crect x='14' y='12' width='36' height='7' rx='2'/%3E%3Crect x='20' y='21' width='24' height='174'/%3E%3Crect x='12' y='197' width='40' height='8' rx='2'/%3E%3Crect x='70' y='12' width='36' height='7' rx='2'/%3E%3Crect x='76' y='21' width='24' height='174'/%3E%3Crect x='68' y='197' width='40' height='8' rx='2'/%3E%3C/g%3E%3C/svg%3E"),
+    linear-gradient(135deg, #681529 0%, #9b2643 100%);
+  background-repeat: no-repeat, no-repeat;
+  background-position: right 10px center, center;
+  background-size: 110px auto, cover;
   color: #fff;
   border-radius: 18px;
   padding: 22px 18px;
-  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 10px 26px rgba(104, 21, 41, 0.24);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -823,7 +870,10 @@ body {
 }
 
 .today-hero.is-off {
-  background: linear-gradient(135deg, #334155 0%, #475569 100%);
+  background-color: #543841;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='220' viewBox='0 0 120 220'%3E%3Cg fill='%23ffffff' fill-opacity='0.09'%3E%3Crect x='14' y='12' width='36' height='7' rx='2'/%3E%3Crect x='20' y='21' width='24' height='174'/%3E%3Crect x='12' y='197' width='40' height='8' rx='2'/%3E%3Crect x='70' y='12' width='36' height='7' rx='2'/%3E%3Crect x='76' y='21' width='24' height='174'/%3E%3Crect x='68' y='197' width='40' height='8' rx='2'/%3E%3C/g%3E%3C/svg%3E"),
+    linear-gradient(135deg, #4b323b 0%, #6b4b55 100%);
 }
 
 .today-hero-top {
@@ -933,8 +983,8 @@ body {
 }
 
 .emp-week-cell.working {
-  background: #eff6ff;
-  border-color: #93c5fd;
+  background: var(--primary-soft);
+  border-color: var(--primary-soft-border);
 }
 
 .emp-week-cell.today {
@@ -969,7 +1019,7 @@ body {
 }
 
 .slot-lunch { background: #fef3c7; color: #92400e; }
-.slot-dinner { background: #dbeafe; color: #1e40af; }
+.slot-dinner { background: #fce7ec; color: #7a1c33; }
 .slot-off { font-size: 0.75rem; color: #94a3b8; margin-top: 6px; }
 
 @media (max-width: 680px) {
@@ -1078,7 +1128,7 @@ body {
 }
 
 .sched-table tr.sched-row.today {
-  background: #eff6ff;
+  background: var(--primary-soft);
 }
 
 .sched-day-col {
@@ -1113,9 +1163,9 @@ body {
 }
 
 .sched-pill-dinner {
-  background: #dbeafe;
-  color: #1e40af;
-  border: 1px solid #93c5fd;
+  background: #fce7ec;
+  color: #7a1c33;
+  border: 1px solid #e5b7c2;
 }
 
 .sched-empty {
@@ -1285,9 +1335,9 @@ body {
 }
 
 .sched-toggle.active-dinner {
-  background: #dbeafe;
-  border-color: #2563eb;
-  color: #1e40af;
+  background: #fce7ec;
+  border-color: #7a1c33;
+  color: #7a1c33;
 }
 
 .badge-pending { background: #fef3c7; color: #b45309; border: 1px solid #f59e0b; }
@@ -1618,8 +1668,8 @@ body {
 }
 
 .shift-preview {
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-soft-border);
   color: var(--primary);
   padding: 12px;
   border-radius: 10px;

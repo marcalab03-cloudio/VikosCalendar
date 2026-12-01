@@ -1,6 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="110" fill="#1e3a5f"/>
-  <circle cx="256" cy="256" r="164" fill="none" stroke="#ffffff" stroke-width="24"/>
-  <path d="M256 150v106l72 44" fill="none" stroke="#38bdf8" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="256" cy="256" r="14" fill="#ffffff"/>
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#681529"/>
+      <stop offset="100%" stop-color="#962340"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="110" fill="url(#bg)"/>
+  <!-- Bordo sottile interno -->
+  <rect x="28" y="28" width="456" height="456" rx="86" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="6"/>
+  <!-- Capitello ionico -->
+  <rect x="132" y="108" width="248" height="24" rx="6" fill="#ffffff"/>
+  <circle cx="152" cy="148" r="24" fill="none" stroke="#ffffff" stroke-width="14"/>
+  <circle cx="360" cy="148" r="24" fill="none" stroke="#ffffff" stroke-width="14"/>
+  <rect x="166" y="132" width="180" height="32" rx="4" fill="#ffffff"/>
+  <!-- Fusto della colonna con scanalature -->
+  <rect x="184" y="168" width="144" height="202" rx="4" fill="#ffffff"/>
+  <rect x="206" y="182" width="14" height="174" rx="7" fill="#7a1c33"/>
+  <rect x="249" y="182" width="14" height="174" rx="7" fill="#7a1c33"/>
+  <rect x="292" y="182" width="14" height="174" rx="7" fill="#7a1c33"/>
+  <!-- Base della colonna -->
+  <rect x="158" y="374" width="196" height="20" rx="5" fill="#ffffff"/>
+  <rect x="134" y="398" width="244" height="24" rx="6" fill="#ffffff"/>
 </svg>

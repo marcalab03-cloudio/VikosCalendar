@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <meta name="theme-color" content="#1e3a5f" />
+  <meta name="theme-color" content="#7a1c33" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Vikos Turni" />
@@ -33,10 +33,39 @@
   <!-- ====================================================================== -->
   <main id="auth-view" class="auth-container hidden">
     <div class="auth-card">
+      <div class="greek-meander-strip" aria-hidden="true"></div>
       <div class="brand-header">
-        <img src="./icon.svg" alt="Vikos Turni" class="brand-logo" />
-        <h1>Vikos Turni</h1>
-        <p class="muted">Gestione ore e presenze ristorante</p>
+        <div class="brand-temple-row">
+          <svg class="greek-pillar" viewBox="0 0 48 96" aria-hidden="true">
+            <rect x="6" y="4" width="36" height="6" rx="2" fill="currentColor"/>
+            <circle cx="12" cy="15" r="5" fill="none" stroke="currentColor" stroke-width="3"/>
+            <circle cx="36" cy="15" r="5" fill="none" stroke="currentColor" stroke-width="3"/>
+            <rect x="14" y="10" width="20" height="8" fill="currentColor"/>
+            <rect x="14" y="20" width="20" height="62" fill="currentColor"/>
+            <rect x="18" y="24" width="2.5" height="54" rx="1" fill="#fff"/>
+            <rect x="22.8" y="24" width="2.5" height="54" rx="1" fill="#fff"/>
+            <rect x="27.5" y="24" width="2.5" height="54" rx="1" fill="#fff"/>
+            <rect x="10" y="84" width="28" height="4" rx="1" fill="currentColor"/>
+            <rect x="6" y="89" width="36" height="5" rx="1.5" fill="currentColor"/>
+          </svg>
+          <div>
+            <img src="./icon.svg" alt="Vikos Turni" class="brand-logo" />
+            <h1 class="brand-serif">VIKOS</h1>
+            <p class="muted">Ristorante Greco • Gestione Turni</p>
+          </div>
+          <svg class="greek-pillar" viewBox="0 0 48 96" aria-hidden="true">
+            <rect x="6" y="4" width="36" height="6" rx="2" fill="currentColor"/>
+            <circle cx="12" cy="15" r="5" fill="none" stroke="currentColor" stroke-width="3"/>
+            <circle cx="36" cy="15" r="5" fill="none" stroke="currentColor" stroke-width="3"/>
+            <rect x="14" y="10" width="20" height="8" fill="currentColor"/>
+            <rect x="14" y="20" width="20" height="62" fill="currentColor"/>
+            <rect x="18" y="24" width="2.5" height="54" rx="1" fill="#fff"/>
+            <rect x="22.8" y="24" width="2.5" height="54" rx="1" fill="#fff"/>
+            <rect x="27.5" y="24" width="2.5" height="54" rx="1" fill="#fff"/>
+            <rect x="10" y="84" width="28" height="4" rx="1" fill="currentColor"/>
+            <rect x="6" y="89" width="36" height="5" rx="1.5" fill="currentColor"/>
+          </svg>
+        </div>
       </div>
 
       <div class="tabs-inline">
@@ -105,7 +134,7 @@
       <div class="topbar-left">
         <img src="./icon.svg" alt="" class="topbar-logo" />
         <div>
-          <div class="topbar-title">Vikos Turni</div>
+          <div class="topbar-title brand-serif">VIKOS <span style="font-family:sans-serif;font-weight:400;font-size:0.85rem;opacity:0.85;">Turni</span></div>
           <div id="user-badge" class="topbar-sub"></div>
         </div>
       </div>
@@ -113,6 +142,7 @@
         <button id="btn-logout" class="btn btn-ghost">Esci</button>
       </div>
     </header>
+    <div class="greek-meander-strip no-print" aria-hidden="true"></div>
 
     <!-- ==================================================================== -->
     <!-- VISTA DIPENDENTE                                                     -->
@@ -274,7 +304,8 @@
 
         <!-- Intestazione visibile SOLO in stampa A4 -->
         <div id="print-week-header" class="print-only-header">
-          <h1 id="print-week-title">Turni Vikos</h1>
+          <div class="greek-meander-strip" aria-hidden="true"></div>
+          <h1 id="print-week-title" class="brand-serif">Vikos — Turni Settimanali</h1>
         </div>
 
         <!-- Barra Pubblicazione Settimana (Bozza vs Pubblicato) -->
