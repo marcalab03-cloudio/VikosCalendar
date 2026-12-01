@@ -270,15 +270,43 @@
           <div class="kpi-card">
             <div class="kpi-label">Ore confermate anno</div>
             <div id="emp-ann-hours" class="kpi-value">0.00 h</div>
+            <div id="emp-ann-hours-sub" class="kpi-sub muted"></div>
           </div>
           <div class="kpi-card highlight">
             <div class="kpi-label">Guadagno totale anno</div>
             <div id="emp-ann-earn" class="kpi-value">0,00 €</div>
+            <div id="emp-ann-earn-sub" class="kpi-sub muted"></div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Mesi lavorati</div>
             <div id="emp-ann-months" class="kpi-value">0</div>
+            <div id="emp-ann-days-sub" class="kpi-sub muted"></div>
           </div>
+        </div>
+
+        <!-- Grafico 12 mesi Dipendente -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>📊 Andamento dell'anno</h3>
+              <span class="muted small-text">Tocca una barra per aprire il dettaglio del mese</span>
+            </div>
+            <div class="chart-mode-switch">
+              <button type="button" class="chart-mode-btn active" data-emp-chart-mode="euro">€ Guadagni</button>
+              <button type="button" class="chart-mode-btn" data-emp-chart-mode="hours">⏱️ Ore</button>
+            </div>
+          </div>
+          <div id="emp-ann-chart" class="ann-bar-chart"></div>
+        </div>
+
+        <!-- Il tuo Anno in Sintesi (Statistiche personali) -->
+        <div class="card">
+          <div class="card-header">
+            <h3>🏆 Il tuo anno in sintesi</h3>
+          </div>
+          <div id="emp-ann-highlights" class="ann-highlights-grid"></div>
+          <div id="emp-ann-splits" class="ann-splits-grid" style="margin-top:14px;"></div>
+          <div id="emp-ann-weekdays" class="ann-heatmap-wrap" style="margin-top:14px;"></div>
         </div>
 
         <div class="card">
@@ -456,35 +484,76 @@
           <div class="kpi-card">
             <div class="kpi-label">Ore totali anno</div>
             <div id="ann-kpi-hours" class="kpi-value">0.00 h</div>
+            <div id="ann-kpi-hours-yoy" class="kpi-sub muted"></div>
           </div>
           <div class="kpi-card highlight">
             <div class="kpi-label">Totale dovuto anno</div>
             <div id="ann-kpi-total" class="kpi-value">0,00 €</div>
+            <div id="ann-kpi-total-yoy" class="kpi-sub muted"></div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Mesi con turni</div>
+            <div class="kpi-label">Costo medio / Mesi</div>
             <div id="ann-kpi-months" class="kpi-value">0 / 12</div>
+            <div id="ann-kpi-avg-rate" class="kpi-sub muted"></div>
           </div>
         </div>
 
+        <!-- Grafico 12 Mesi + Filtri + Export Annuale -->
         <div class="card">
           <div class="card-header">
-            <h3>Resoconto mese per mese</h3>
+            <div>
+              <h3>📊 Andamento annuale (Gen – Dic)</h3>
+              <span class="muted small-text">Tocca una barra per aprire subito quel mese</span>
+            </div>
             <div class="filter-row">
+              <div class="chart-mode-switch">
+                <button type="button" class="chart-mode-btn active" data-adm-chart-mode="euro">€ Spesa</button>
+                <button type="button" class="chart-mode-btn" data-adm-chart-mode="hours">⏱️ Ore</button>
+              </div>
               <select id="ann-dept-filter" class="select-sm">
                 <option value="all">Tutti i reparti</option>
                 <option value="sala">🍽️ Sala</option>
                 <option value="cucina">👨‍🍳 Cucina</option>
                 <option value="altro">Altro</option>
               </select>
+              <button type="button" id="btn-export-year-txt" class="btn btn-secondary btn-sm">📄 Anno (.txt)</button>
+              <button type="button" id="btn-export-year-csv" class="btn btn-secondary btn-sm">📥 Excel (.csv)</button>
             </div>
+          </div>
+          <div id="adm-ann-chart" class="ann-bar-chart"></div>
+        </div>
+
+        <!-- Analisi Ristorante: Reparti, Pagamenti, Straordinari, Pranzo/Cena -->
+        <div class="card">
+          <div class="card-header">
+            <h3>📈 Analisi costi e squadra</h3>
+            <span class="muted small-text">Ripartizione dell'anno selezionato</span>
+          </div>
+          <div id="ann-splits-grid" class="ann-splits-grid"></div>
+        </div>
+
+        <!-- Heatmap Giorni della Settimana (Lun -> Dom) -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>🔥 Carico per giorno della settimana</h3>
+              <span class="muted small-text">In quali giorni dell'anno si concentrano ore e spesa</span>
+            </div>
+          </div>
+          <div id="ann-weekday-heatmap" class="ann-heatmap-wrap"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Resoconto mese per mese</h3>
+            <span class="muted small-text">Tocca un mese per vedere i dettagli</span>
           </div>
           <div id="ann-months-list" class="annual-months-list"></div>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <h3>Totale annuale per dipendente</h3>
+            <h3>👥 Riepilogo annuale per dipendente</h3>
           </div>
           <div id="ann-employees-list" class="summary-list"></div>
         </div>

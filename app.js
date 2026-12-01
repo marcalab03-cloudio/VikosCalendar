@@ -39,7 +39,11 @@ const state = {
   swapTargetCtx: null,
   swapColleagues: [],
   activeAdminTab: 'summary',
-  activeEmpTab: 'mine'
+  activeEmpTab: 'mine',
+  empChartMode: 'euro',
+  admChartMode: 'euro',
+  empAnnualCache: null,
+  admAnnualCache: null
 };
 
 // --- Utilità DOM ---
@@ -1318,6 +1322,84 @@ function switchEmployeeTab(tabName, swipeDir = 0) {
   animateTabPanel(activeEl, swipeDir);
 }
 
+const MONTHS_SHORT_IT = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'];
+const WEEKDAYS_SHORT_IT = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
+
+function formatCompactChartVal(val, mode) {
+  if (val <= 0) return '';
+  if (mode === 'hours') return `${Math.round(val)}h`;
+  if (val >= 1000) return `${(val / 1000).toFixed(1).replace('.', ',')}k€`;
+  return `${Math.round(val)}€`;
+}
+
+function renderAnnualBarChart(containerEl, monthsData, mode, onMonthClick) {
+  containerEl.innerHTML = '';
+  const values = monthsData.map((m) => (mode === 'hours' ? m.hours : m.euro));
+  const maxVal = Math.max(...values, 0);
+  if (maxVal <= 0) {
+    containerEl.innerHTML = '<p class="muted" style="grid-column:1/-1;text-align:center;padding:30px 8px;">Nessun dato registrato per questo anno.</p>';
+    return;
+  }
+
+  for (let m = 0; m < 12; m++) {
+    const val = values[m];
+    const pct = val > 0 ? Math.max(8, Math.round((val / maxVal) * 100)) : 0;
+    const isPeak = val > 0 && val === maxVal;
+    const col = document.createElement('div');
+    col.className = `ann-bar-col ${val <= 0 ? 'is-empty' : ''} ${isPeak ? 'is-peak' : ''}`;
+    col.title = `${MONTHS_SHORT_IT[m]}: ${mode === 'hours' ? val.toFixed(1) + ' ore' : TU.formatEur(val)}`;
+    col.innerHTML = `
+      <div class="ann-bar-val">${formatCompactChartVal(val, mode)}</div>
+      <div class="ann-bar-track">
+        <div class="ann-bar-fill" style="height:${pct}%;"></div>
+      </div>
+      <div class="ann-bar-lbl">${MONTHS_SHORT_IT[m]}</div>
+    `;
+    if (val > 0 && onMonthClick) {
+      col.addEventListener('click', () => onMonthClick(m));
+    }
+    containerEl.appendChild(col);
+  }
+}
+
+function renderWeekdayHeatmap(containerEl, weekdayStats, titleText, showEuro) {
+  const totalHours = weekdayStats.reduce((acc, w) => acc + w.hours, 0);
+  const maxHours = Math.max(...weekdayStats.map((w) => w.hours), 0);
+  if (totalHours <= 0) {
+    containerEl.innerHTML = '';
+    return;
+  }
+
+  const cellsHtml = weekdayStats.map((w, idx) => {
+    const pct = Math.round((w.hours / totalHours) * 100);
+    const intensity = maxHours > 0 ? (w.hours / maxHours) : 0;
+    const alpha = (0.06 + intensity * 0.42).toFixed(2);
+    const bgStyle = `background: rgba(122, 28, 51, ${alpha});`;
+    const subTxt = showEuro ? TU.formatEur(w.euro) : `${w.count} ${w.count === 1 ? 'turno' : 'turni'}`;
+    return `
+      <div class="ann-heat-cell" style="${bgStyle}">
+        <div class="ann-heat-day">${WEEKDAYS_SHORT_IT[idx]}</div>
+        <div class="ann-heat-pct">${pct}%</div>
+        <div class="ann-heat-sub">${w.hours.toFixed(0)}h • ${subTxt}</div>
+      </div>
+    `;
+  }).join('');
+
+  containerEl.innerHTML = `
+    ${titleText ? `<div class="ann-heatmap-title">${titleText}</div>` : ''}
+    <div class="ann-heatmap-grid">${cellsHtml}</div>
+  `;
+}
+
+function formatYoYBadge(curr, prev, prevYear) {
+  if (prev <= 0 && curr <= 0) return '';
+  if (prev <= 0) return `<span class="yoy-pill yoy-flat">Primo anno con dati</span>`;
+  const diffPct = ((curr - prev) / prev) * 100;
+  const sign = diffPct > 0 ? '+' : '';
+  const cls = diffPct > 1 ? 'yoy-up' : diffPct < -1 ? 'yoy-down' : 'yoy-flat';
+  return `<span class="yoy-pill ${cls}">${sign}${diffPct.toFixed(1)}% vs ${prevYear}</span>`;
+}
+
 async function renderEmployeeAnnual() {
   $('emp-year-label').textContent = `Anno ${state.empAnnYear}`;
 
@@ -1333,38 +1415,68 @@ async function renderEmployeeAnnual() {
     hours: 0,
     euro: 0
   }));
+  const weekdayStats = Array.from({ length: 7 }, () => ({ hours: 0, euro: 0, count: 0 }));
 
   let totH = 0;
   let totEur = 0;
+  let totDays = 0;
+  let lunchCount = 0;
+  let dinnerCount = 0;
+  let doubleDays = 0;
+  let totalTips = 0;
+  let paidEuro = 0;
+  let unpaidEuro = 0;
 
   for (const s of shifts) {
     if (!isShiftApproved(s)) continue;
-    const mIdx = Number(s.work_date.split('-')[1]) - 1;
+    const [yy, mm, dd] = s.work_date.split('-').map(Number);
+    const mIdx = mm - 1;
+    const wd = (new Date(yy, mm - 1, dd).getDay() + 6) % 7; // 0=Lun .. 6=Dom
     const h = Number(s.total_hours || 0);
     const rate = Number(s.hourly_rate_snapshot || state.user.hourly_rate || 0);
     const eur = h * rate;
+    const hasL = Boolean(s.lunch_start && s.lunch_end);
+    const hasD = Boolean(s.dinner_start && s.dinner_end);
+
     monthsData[mIdx].days += 1;
     monthsData[mIdx].hours += h;
     monthsData[mIdx].euro += eur;
+    weekdayStats[wd].hours += h;
+    weekdayStats[wd].euro += eur;
+    weekdayStats[wd].count += 1;
+
     totH += h;
     totEur += eur;
+    totDays += 1;
+    if (hasL) lunchCount += 1;
+    if (hasD) dinnerCount += 1;
+    if (hasL && hasD) doubleDays += 1;
   }
 
-  // Aggiungi eventuali bonus ai guadagni totali dell'anno
   let workedMonths = 0;
+  let bestMonth = null;
   const listEl = $('emp-ann-months-list');
   listEl.innerHTML = '';
 
   for (let m = 11; m >= 0; m--) {
     const md = monthsData[m];
-    if (md.days === 0) continue;
-    workedMonths++;
-
     const ym = TU.yearMonthKey(state.empAnnYear, m);
     const pay = payMap.get(ym);
     const bon = Number(pay?.bonus_eur || 0);
     const adv = Number(pay?.advance_eur || 0);
+    if (md.days === 0 && bon <= 0) continue;
+
+    workedMonths++;
+    md.euro += bon;
     totEur += bon;
+    totalTips += bon;
+
+    if (pay?.is_paid) paidEuro += md.euro;
+    else unpaidEuro += md.euro;
+
+    if (!bestMonth || md.euro > bestMonth.euro) {
+      bestMonth = { monthIndex: m, euro: md.euro, hours: md.hours };
+    }
 
     const monthName = new Date(state.empAnnYear, m, 1).toLocaleDateString('it-IT', { month: 'long' });
     const payBadge = pay?.is_paid
@@ -1385,7 +1497,7 @@ async function renderEmployeeAnnual() {
         <div class="summary-meta">${metaParts.join(' • ')}</div>
       </div>
       <div class="summary-amounts">
-        <div class="summary-total-eur">${TU.formatEur(md.euro + bon)}</div>
+        <div class="summary-total-eur">${TU.formatEur(md.euro)}</div>
         <div class="summary-total-h">${md.hours.toFixed(2)} ore</div>
       </div>
     `;
@@ -1400,8 +1512,79 @@ async function renderEmployeeAnnual() {
   }
 
   $('emp-ann-hours').textContent = `${totH.toFixed(2)} h`;
+  $('emp-ann-hours-sub').textContent = totDays > 0 ? `Media ${(totH / totDays).toFixed(1)} h / giorno` : '';
   $('emp-ann-earn').textContent = TU.formatEur(totEur);
+  $('emp-ann-earn-sub').textContent = workedMonths > 0 ? `Media ${TU.formatEur(totEur / workedMonths)} / mese` : '';
   $('emp-ann-months').textContent = String(workedMonths);
+  $('emp-ann-days-sub').textContent = `${totDays} ${totDays === 1 ? 'giorno lavorato' : 'giorni lavorati'}`;
+
+  // Grafico 12 mesi (salvato in cache per switch rapido € / Ore)
+  state.empAnnualCache = { monthsData, year: state.empAnnYear };
+  renderAnnualBarChart($('emp-ann-chart'), monthsData, state.empChartMode, (m) => {
+    openEmployeeMonthDetailModal(state.empAnnYear, m);
+  });
+
+  // Highlights "Il tuo anno in sintesi"
+  const bestLabel = bestMonth
+    ? `${MONTHS_SHORT_IT[bestMonth.monthIndex]} (${TU.formatEur(bestMonth.euro)})`
+    : '—';
+  $('emp-ann-highlights').innerHTML = `
+    <div class="ann-hl-card">
+      <div class="ann-hl-label">🏆 Mese migliore</div>
+      <div class="ann-hl-val">${bestLabel}</div>
+      <div class="ann-hl-sub">${bestMonth ? bestMonth.hours.toFixed(1) + ' ore lavorate' : 'Nessun turno'}</div>
+    </div>
+    <div class="ann-hl-card">
+      <div class="ann-hl-label">📅 Giorni lavorati</div>
+      <div class="ann-hl-val">${totDays}</div>
+      <div class="ann-hl-sub">${doubleDays} ${doubleDays === 1 ? 'turno doppio' : 'turni doppi'} (P+C)</div>
+    </div>
+    <div class="ann-hl-card">
+      <div class="ann-hl-label">💶 Mance ricevute</div>
+      <div class="ann-hl-val">${TU.formatEur(totalTips)}</div>
+      <div class="ann-hl-sub">Incluse nel totale anno</div>
+    </div>
+    <div class="ann-hl-card">
+      <div class="ann-hl-label">📊 Media mensile</div>
+      <div class="ann-hl-val">${workedMonths > 0 ? TU.formatEur(totEur / workedMonths) : '0,00 €'}</div>
+      <div class="ann-hl-sub">${workedMonths > 0 ? (totH / workedMonths).toFixed(1) + ' h / mese' : '—'}</div>
+    </div>
+  `;
+
+  // Barre Pranzi vs Cene + Incassato vs In attesa
+  const slotTot = lunchCount + dinnerCount;
+  const lunchPct = slotTot > 0 ? Math.round((lunchCount / slotTot) * 100) : 0;
+  const dinnerPct = slotTot > 0 ? 100 - lunchPct : 0;
+  const payTot = paidEuro + unpaidEuro;
+  const paidPct = payTot > 0 ? Math.round((paidEuro / payTot) * 100) : 0;
+  const unpaidPct = payTot > 0 ? 100 - paidPct : 0;
+
+  $('emp-ann-splits').innerHTML = `
+    <div class="ann-split-box">
+      <div class="ann-split-title">☀️ Pranzi vs 🌙 Cene</div>
+      <div class="ann-split-bar">
+        <div class="ann-split-seg seg-lunch" style="width:${lunchPct}%;"></div>
+        <div class="ann-split-seg seg-dinner" style="width:${dinnerPct}%;"></div>
+      </div>
+      <div class="ann-split-legend">
+        <span>☀️ Pranzi: <strong>${lunchCount}</strong> (${lunchPct}%)</span>
+        <span>🌙 Cene: <strong>${dinnerCount}</strong> (${dinnerPct}%)</span>
+      </div>
+    </div>
+    <div class="ann-split-box">
+      <div class="ann-split-title">💰 Già incassato vs ⏳ In attesa</div>
+      <div class="ann-split-bar">
+        <div class="ann-split-seg seg-paid" style="width:${paidPct}%;"></div>
+        <div class="ann-split-seg seg-unpaid" style="width:${unpaidPct}%;"></div>
+      </div>
+      <div class="ann-split-legend">
+        <span>✅ Pagato: <strong>${TU.formatEur(paidEuro)}</strong></span>
+        <span>⏳ In attesa: <strong>${TU.formatEur(unpaidEuro)}</strong></span>
+      </div>
+    </div>
+  `;
+
+  renderWeekdayHeatmap($('emp-ann-weekdays'), weekdayStats, '🔥 I giorni della settimana in cui lavori di più', false);
 }
 
 async function openEmployeeMonthDetailModal(year, monthIndex) {
@@ -2257,11 +2440,14 @@ function updatePaymentNetPreview() {
 
 async function renderAdminAnnual() {
   $('adm-year-label').textContent = `Anno ${state.annYear}`;
+  const prevYear = state.annYear - 1;
 
-  const [employees, shifts, yearPayments] = await Promise.all([
+  const [employees, shifts, yearPayments, prevShifts, prevPayments] = await Promise.all([
     db.getAllEmployees(),
     db.getYearShiftsAll(state.annYear),
-    db.getYearPaymentsAll(state.annYear)
+    db.getYearPaymentsAll(state.annYear),
+    db.getYearShiftsAll(prevYear),
+    db.getYearPaymentsAll(prevYear)
   ]);
 
   const deptFilter = $('ann-dept-filter').value;
@@ -2274,7 +2460,27 @@ async function renderAdminAnnual() {
     return deptFilter === 'all' || emp.department === deptFilter;
   });
 
-  // Raggruppa per mese (0..11) e per dipendente
+  // Calcola totali anno precedente per confronto YoY
+  let prevYearHours = 0;
+  let prevYearEuro = 0;
+  for (const s of prevShifts) {
+    if (!isShiftApproved(s)) continue;
+    const emp = empMap.get(s.user_id);
+    if (!emp || (deptFilter !== 'all' && emp.department !== deptFilter)) continue;
+    const h = Number(s.total_hours || 0);
+    const rate = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
+    prevYearHours += h;
+    prevYearEuro += h * rate;
+  }
+  for (const p of prevPayments) {
+    const bon = Number(p.bonus_eur || 0);
+    if (bon <= 0) continue;
+    const emp = empMap.get(p.user_id);
+    if (!emp || (deptFilter !== 'all' && emp.department !== deptFilter)) continue;
+    prevYearEuro += bon;
+  }
+
+  // Raggruppa per mese (0..11), dipendente, reparto, slot, giorno settimana, straordinari
   const monthsData = Array.from({ length: 12 }, (_, m) => ({
     monthIndex: m,
     hours: 0,
@@ -2282,22 +2488,50 @@ async function renderAdminAnnual() {
     byEmp: new Map() // userId -> { emp, hours, euro }
   }));
 
-  const empAnnual = new Map(); // userId -> { emp, hours, euro, monthsSet }
+  const empAnnual = new Map(); // userId -> { emp, hours, euro, tips, days, monthsSet, unpaidMonths }
+  const weekdayStats = Array.from({ length: 7 }, () => ({ hours: 0, euro: 0, count: 0 }));
 
   let yearHours = 0;
   let yearEuro = 0;
+  let yearTips = 0;
+  let cucinaEuro = 0;
+  let salaEuro = 0;
+  let altroEuro = 0;
+  let lunchHours = 0;
+  let dinnerHours = 0;
+  let extraHours = 0;
+  let extraEuro = 0;
 
   for (const s of filteredShifts) {
     if (!isShiftApproved(s)) continue;
     const emp = empMap.get(s.user_id);
     if (!emp) continue;
-    const monthIndex = Number(s.work_date.split('-')[1]) - 1;
+    const [yy, mm, dd] = s.work_date.split('-').map(Number);
+    const monthIndex = mm - 1;
+    const wd = (new Date(yy, mm - 1, dd).getDay() + 6) % 7;
     const h = Number(s.total_hours || 0);
     const rate = Number(s.hourly_rate_snapshot || emp.hourly_rate || 0);
     const eur = h * rate;
 
     yearHours += h;
     yearEuro += eur;
+    if (emp.department === 'cucina') cucinaEuro += eur;
+    else if (emp.department === 'sala') salaEuro += eur;
+    else altroEuro += eur;
+
+    const lh = s.lunch_start && s.lunch_end ? Math.max(0, TU.calcIntervalHours(s.lunch_start, s.lunch_end, false)) : 0;
+    const dh = s.dinner_start && s.dinner_end ? Math.max(0, TU.calcIntervalHours(s.dinner_start, s.dinner_end, true)) : 0;
+    lunchHours += lh;
+    dinnerHours += dh;
+
+    if (s.is_extra) {
+      extraHours += h;
+      extraEuro += eur;
+    }
+
+    weekdayStats[wd].hours += h;
+    weekdayStats[wd].euro += eur;
+    weekdayStats[wd].count += 1;
 
     const mObj = monthsData[monthIndex];
     mObj.hours += h;
@@ -2310,16 +2544,18 @@ async function renderAdminAnnual() {
     me.euro += eur;
 
     if (!empAnnual.has(emp.id)) {
-      empAnnual.set(emp.id, { emp, hours: 0, euro: 0, monthsSet: new Set() });
+      empAnnual.set(emp.id, { emp, hours: 0, euro: 0, tips: 0, days: 0, monthsSet: new Set(), unpaidMonths: 0 });
     }
     const ea = empAnnual.get(emp.id);
     ea.hours += h;
     ea.euro += eur;
+    ea.days += 1;
     ea.monthsSet.add(monthIndex);
   }
 
-  // Includi anche le Mance salvate nei pagamenti mensili (così Annuale e Mensile tornano al centesimo!)
+  const payByKey = new Map();
   for (const p of yearPayments) {
+    payByKey.set(`${p.user_id}_${p.year_month}`, p);
     const bon = Number(p.bonus_eur || 0);
     if (bon <= 0) continue;
     const emp = empMap.get(p.user_id);
@@ -2329,23 +2565,145 @@ async function renderAdminAnnual() {
     if (monthIndex < 0 || monthIndex > 11) continue;
 
     yearEuro += bon;
+    yearTips += bon;
+    if (emp.department === 'cucina') cucinaEuro += bon;
+    else if (emp.department === 'sala') salaEuro += bon;
+    else altroEuro += bon;
+
     const mObj = monthsData[monthIndex];
     mObj.euro += bon;
     if (!mObj.byEmp.has(emp.id)) mObj.byEmp.set(emp.id, { emp, hours: 0, euro: 0 });
     mObj.byEmp.get(emp.id).euro += bon;
 
-    if (!empAnnual.has(emp.id)) empAnnual.set(emp.id, { emp, hours: 0, euro: 0, monthsSet: new Set() });
+    if (!empAnnual.has(emp.id)) {
+      empAnnual.set(emp.id, { emp, hours: 0, euro: 0, tips: 0, days: 0, monthsSet: new Set(), unpaidMonths: 0 });
+    }
     empAnnual.get(emp.id).euro += bon;
+    empAnnual.get(emp.id).tips += bon;
     empAnnual.get(emp.id).monthsSet.add(monthIndex);
   }
 
-  const activeMonthsCount = monthsData.filter((m) => m.hours > 0).length;
+  // Calcola pagato vs da saldare su tutto l'anno (mese per mese per dipendente)
+  let yearPaidEuro = 0;
+  let yearUnpaidEuro = 0;
+  for (let m = 0; m < 12; m++) {
+    const ym = TU.yearMonthKey(state.annYear, m);
+    for (const [uid, item] of monthsData[m].byEmp.entries()) {
+      const pay = payByKey.get(`${uid}_${ym}`);
+      if (pay?.is_paid) {
+        yearPaidEuro += item.euro;
+      } else {
+        yearUnpaidEuro += item.euro;
+        if (empAnnual.has(uid)) empAnnual.get(uid).unpaidMonths += 1;
+      }
+    }
+  }
+
+  const activeMonthsCount = monthsData.filter((m) => m.hours > 0 || m.euro > 0).length;
+  const avgHourlyCost = yearHours > 0 ? (yearEuro / yearHours) : 0;
 
   $('ann-kpi-hours').textContent = `${yearHours.toFixed(2)} h`;
+  $('ann-kpi-hours-yoy').innerHTML = formatYoYBadge(yearHours, prevYearHours, prevYear);
   $('ann-kpi-total').textContent = TU.formatEur(yearEuro);
+  $('ann-kpi-total-yoy').innerHTML = formatYoYBadge(yearEuro, prevYearEuro, prevYear);
   $('ann-kpi-months').textContent = `${activeMonthsCount} / 12`;
+  $('ann-kpi-avg-rate').textContent = avgHourlyCost > 0 ? `Costo medio ${TU.formatEur(avgHourlyCost)}/h` : 'Nessun dato';
 
-  // Render mese per mese (i mesi con turni in alto o in ordine cronologico inverso)
+  // Salva in cache per switch grafico & export annuale
+  const sortedEmps = Array.from(empAnnual.values()).sort((a, b) => b.euro - a.euro);
+  state.admAnnualCache = {
+    year: state.annYear,
+    deptFilter,
+    monthsData,
+    sortedEmps,
+    yearHours,
+    yearEuro,
+    yearTips,
+    yearPaidEuro,
+    yearUnpaidEuro
+  };
+
+  // 1. Grafico a barre 12 mesi (click su barra salta al Mensile di quel mese!)
+  renderAnnualBarChart($('adm-ann-chart'), monthsData, state.admChartMode, async (m) => {
+    state.admYear = state.annYear;
+    state.admMonth = m;
+    switchAdminTab('summary');
+    await renderAdminSummary();
+  });
+
+  // 2. Analisi costi e squadra (4 box con barre percentuali)
+  const deptTot = cucinaEuro + salaEuro + altroEuro;
+  const cucPct = deptTot > 0 ? Math.round((cucinaEuro / deptTot) * 100) : 0;
+  const salPct = deptTot > 0 ? Math.round((salaEuro / deptTot) * 100) : 0;
+  const altPct = deptTot > 0 ? Math.max(0, 100 - cucPct - salPct) : 0;
+
+  const slotH = lunchHours + dinnerHours;
+  const lunPct = slotH > 0 ? Math.round((lunchHours / slotH) * 100) : 0;
+  const dinPct = slotH > 0 ? 100 - lunPct : 0;
+
+  const payTot = yearPaidEuro + yearUnpaidEuro;
+  const paidPct = payTot > 0 ? Math.round((yearPaidEuro / payTot) * 100) : 0;
+  const unpaidPct = payTot > 0 ? 100 - paidPct : 0;
+
+  const regEuro = Math.max(0, yearEuro - extraEuro);
+  const extraPct = yearEuro > 0 ? Math.round((extraEuro / yearEuro) * 100) : 0;
+  const regPct = yearEuro > 0 ? 100 - extraPct : 0;
+
+  $('ann-splits-grid').innerHTML = `
+    <div class="ann-split-box">
+      <div class="ann-split-title">⚖️ Cucina vs Sala</div>
+      <div class="ann-split-bar">
+        <div class="ann-split-seg seg-cucina" style="width:${cucPct}%;"></div>
+        <div class="ann-split-seg seg-sala" style="width:${salPct}%;"></div>
+        <div class="ann-split-seg seg-altro" style="width:${altPct}%;"></div>
+      </div>
+      <div class="ann-split-legend">
+        <span>👨‍🍳 Cucina: <strong>${TU.formatEur(cucinaEuro)}</strong> (${cucPct}%)</span>
+        <span>🍽️ Sala: <strong>${TU.formatEur(salaEuro)}</strong> (${salPct}%)</span>
+      </div>
+    </div>
+
+    <div class="ann-split-box">
+      <div class="ann-split-title">💰 Pagato vs ⏳ Da saldare</div>
+      <div class="ann-split-bar">
+        <div class="ann-split-seg seg-paid" style="width:${paidPct}%;"></div>
+        <div class="ann-split-seg seg-unpaid" style="width:${unpaidPct}%;"></div>
+      </div>
+      <div class="ann-split-legend">
+        <span>✅ Pagato: <strong>${TU.formatEur(yearPaidEuro)}</strong> (${paidPct}%)</span>
+        <span>⏳ Da pagare: <strong>${TU.formatEur(yearUnpaidEuro)}</strong></span>
+      </div>
+    </div>
+
+    <div class="ann-split-box">
+      <div class="ann-split-title">☀️ Ore Pranzo vs 🌙 Ore Cena</div>
+      <div class="ann-split-bar">
+        <div class="ann-split-seg seg-lunch" style="width:${lunPct}%;"></div>
+        <div class="ann-split-seg seg-dinner" style="width:${dinPct}%;"></div>
+      </div>
+      <div class="ann-split-legend">
+        <span>☀️ Pranzo: <strong>${lunchHours.toFixed(1)} h</strong> (${lunPct}%)</span>
+        <span>🌙 Cena: <strong>${dinnerHours.toFixed(1)} h</strong> (${dinPct}%)</span>
+      </div>
+    </div>
+
+    <div class="ann-split-box">
+      <div class="ann-split-title">⚡ Turni Straordinari vs Regolari</div>
+      <div class="ann-split-bar">
+        <div class="ann-split-seg seg-regular" style="width:${regPct}%;"></div>
+        <div class="ann-split-seg seg-extra" style="width:${extraPct}%;"></div>
+      </div>
+      <div class="ann-split-legend">
+        <span>🗓️ Regolari: <strong>${TU.formatEur(regEuro)}</strong> (${regPct}%)</span>
+        <span>⚡ Extra: <strong>${TU.formatEur(extraEuro)}</strong> (${extraHours.toFixed(1)}h)</span>
+      </div>
+    </div>
+  `;
+
+  // 3. Heatmap giorni della settimana (Lun -> Dom)
+  renderWeekdayHeatmap($('ann-weekday-heatmap'), weekdayStats, '', true);
+
+  // 4. Render mese per mese
   const monthsListEl = $('ann-months-list');
   monthsListEl.innerHTML = '';
 
@@ -2354,7 +2712,7 @@ async function renderAdminAnnual() {
 
   for (let m = maxMonth; m >= 0; m--) {
     const md = monthsData[m];
-    const hasData = md.hours > 0;
+    const hasData = md.hours > 0 || md.euro > 0;
     const card = document.createElement('div');
     card.className = `annual-month-card ${hasData ? '' : 'empty-month'}`;
 
@@ -2396,17 +2754,25 @@ async function renderAdminAnnual() {
     monthsListEl.appendChild(card);
   }
 
-  // Render totale annuale per dipendente
+  // 5. Render totale annuale per dipendente (arricchito con giorni, mance e mesi da saldare)
   const empListEl = $('ann-employees-list');
   empListEl.innerHTML = '';
 
-  const sortedEmps = Array.from(empAnnual.values()).sort((a, b) => b.euro - a.euro);
   if (sortedEmps.length === 0) {
     empListEl.innerHTML = '<p class="muted" style="text-align:center;padding:16px;">Nessun turno registrato in questo anno.</p>';
     return;
   }
 
   for (const item of sortedEmps) {
+    const unpaidBadge = item.unpaidMonths > 0
+      ? `<span class="badge badge-warn">⏳ ${item.unpaidMonths} ${item.unpaidMonths === 1 ? 'mese da pagare' : 'mesi da pagare'}</span>`
+      : '<span class="badge badge-paid">✅ Tutto saldato</span>';
+    const metaParts = [
+      `${item.days} ${item.days === 1 ? 'giorno' : 'giorni'} in ${item.monthsSet.size} ${item.monthsSet.size === 1 ? 'mese' : 'mesi'}`,
+      `Paga: ${TU.formatEur(item.emp.hourly_rate)}/h`
+    ];
+    if (item.tips > 0) metaParts.push(`Mance: ${TU.formatEur(item.tips)}`);
+
     const row = document.createElement('div');
     row.className = 'summary-row';
     row.style.cursor = 'default';
@@ -2415,11 +2781,10 @@ async function renderAdminAnnual() {
         <div class="summary-name">
           ${escapeHtml(item.emp.full_name)}
           ${deptBadge(item.emp.department)}
-          ${item.emp.is_active ? '' : '<span class="badge badge-archived">Archiviato</span>'}
+          ${item.emp.is_active ? '' : '<span class="badge badge-archived">Ex dipendente</span>'}
+          ${unpaidBadge}
         </div>
-        <div class="summary-meta">
-          Ha lavorato in <strong>${item.monthsSet.size}</strong> ${item.monthsSet.size === 1 ? 'mese' : 'mesi'} • Paga attuale: ${TU.formatEur(item.emp.hourly_rate)}/h
-        </div>
+        <div class="summary-meta">${metaParts.join(' • ')}</div>
       </div>
       <div class="summary-amounts">
         <div class="summary-total-eur">${TU.formatEur(item.euro)}</div>
@@ -4197,6 +4562,93 @@ function bindEvents() {
         showToast('Errore: ' + err.message);
       }
     });
+  });
+
+  // Switch modalità grafico annuale (€ vs Ore) + Export Annuale (.txt / .csv)
+  document.querySelectorAll('[data-emp-chart-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.empChartMode = btn.getAttribute('data-emp-chart-mode');
+      document.querySelectorAll('[data-emp-chart-mode]').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      if (state.empAnnualCache) {
+        renderAnnualBarChart($('emp-ann-chart'), state.empAnnualCache.monthsData, state.empChartMode, (m) => {
+          openEmployeeMonthDetailModal(state.empAnnualCache.year, m);
+        });
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-adm-chart-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.admChartMode = btn.getAttribute('data-adm-chart-mode');
+      document.querySelectorAll('[data-adm-chart-mode]').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      if (state.admAnnualCache) {
+        renderAnnualBarChart($('adm-ann-chart'), state.admAnnualCache.monthsData, state.admChartMode, async (m) => {
+          state.admYear = state.admAnnualCache.year;
+          state.admMonth = m;
+          switchAdminTab('summary');
+          await renderAdminSummary();
+        });
+      }
+    });
+  });
+
+  $('btn-export-year-txt').addEventListener('click', () => {
+    const c = state.admAnnualCache;
+    if (!c) return;
+    const lines = [
+      '============================================================',
+      `VIKOS TURNI - BILANCIO ANNUALE ${c.year}`,
+      `Reparto: ${c.deptFilter === 'all' ? 'TUTTI I REPARTI' : c.deptFilter.toUpperCase()}`,
+      '============================================================',
+      `Ore totali anno   : ${c.yearHours.toFixed(2).replace('.', ',')} h`,
+      `Totale dovuto     : ${TU.formatEur(c.yearEuro)} (incl. mance ${TU.formatEur(c.yearTips)})`,
+      `Già pagato        : ${TU.formatEur(c.yearPaidEuro)}`,
+      `Ancora da saldare : ${TU.formatEur(c.yearUnpaidEuro)}`,
+      '',
+      '--- RIEPILOGO PER MESE ---'
+    ];
+    for (let m = 0; m < 12; m++) {
+      const md = c.monthsData[m];
+      if (md.hours <= 0 && md.euro <= 0) continue;
+      const mName = new Date(c.year, m, 1).toLocaleDateString('it-IT', { month: 'long' }).toUpperCase();
+      lines.push(`- ${mName.padEnd(10, ' ')} : ${md.hours.toFixed(2).replace('.', ',').padStart(7, ' ')} h  |  ${TU.formatEur(md.euro)} (${md.byEmp.size} dip.)`);
+    }
+    lines.push('');
+    lines.push('--- RIEPILOGO PER DIPENDENTE ---');
+    c.sortedEmps.forEach((item, idx) => {
+      lines.push(`${idx + 1}) ${item.emp.full_name.toUpperCase()} (${(item.emp.department || '').toUpperCase()})`);
+      lines.push(`   Giorni: ${item.days} | Mesi: ${item.monthsSet.size} | Ore: ${item.hours.toFixed(2).replace('.', ',')} h | Totale: ${TU.formatEur(item.euro)}${item.tips > 0 ? ` (di cui mance ${TU.formatEur(item.tips)})` : ''}`);
+    });
+    lines.push('============================================================');
+    downloadTXT(`bilancio_annuale_${c.year}.txt`, lines.join('\n'));
+    showToast(`Resoconto annuale ${c.year} (.txt) scaricato!`);
+  });
+
+  $('btn-export-year-csv').addEventListener('click', () => {
+    const c = state.admAnnualCache;
+    if (!c) return;
+    const rows = [
+      ['Dipendente', 'Reparto', 'Stato', 'Giorni Lavorati', 'Mesi Lavorati', 'Ore Totali', 'Mance (€)', 'Totale Anno (€)', 'Mesi Da Saldare']
+    ];
+    for (const item of c.sortedEmps) {
+      rows.push([
+        item.emp.full_name,
+        item.emp.department,
+        item.emp.is_active ? 'Attivo' : 'Ex dipendente',
+        item.days,
+        item.monthsSet.size,
+        item.hours.toFixed(2).replace('.', ','),
+        item.tips.toFixed(2).replace('.', ','),
+        item.euro.toFixed(2).replace('.', ','),
+        item.unpaidMonths
+      ]);
+    }
+    downloadCSV(`bilancio_annuale_${c.year}.csv`, rows);
+    showToast(`Foglio Excel annuale ${c.year} (.csv) scaricato!`);
   });
 
   // Chiusura modali (bottone X, Annulla o click sullo sfondo)

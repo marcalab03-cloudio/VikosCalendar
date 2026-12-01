@@ -3156,6 +3156,278 @@ html.dark-theme .install-svg {
   animation: tabSwipeInRight 0.2s ease-out;
 }
 
+/* ========================================================================= */
+/* DASHBOARD ANNUALE (Grafico 12 mesi, Analisi, Heatmap, Anno in Sintesi)    */
+/* ========================================================================= */
+.kpi-sub {
+  font-size: 0.78rem;
+  font-weight: 600;
+  margin-top: 4px;
+}
+
+.yoy-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.yoy-up { background: #fee2e2; color: #991b1b; }
+.yoy-down { background: #dcfce7; color: #166534; }
+.yoy-flat { background: #f1f5f9; color: #475569; }
+
+.chart-mode-switch {
+  display: inline-flex;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.chart-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 6px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.chart-mode-btn.active {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+/* Grafico a barre 12 mesi */
+.ann-bar-chart {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+  padding: 14px 4px 4px;
+  min-height: 195px;
+}
+
+.ann-bar-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.ann-bar-col.is-empty {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ann-bar-val {
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  min-height: 14px;
+}
+
+.ann-bar-track {
+  width: 100%;
+  max-width: 34px;
+  height: 126px;
+  background: var(--primary-soft);
+  border-radius: 8px;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  border: 1px solid var(--primary-soft-border);
+}
+
+.ann-bar-fill {
+  width: 100%;
+  background: linear-gradient(180deg, #9b2643 0%, #681529 100%);
+  border-radius: 6px 6px 0 0;
+  transition: height 0.35s ease;
+  min-height: 0;
+}
+
+.ann-bar-col.is-peak .ann-bar-fill {
+  background: linear-gradient(180deg, #f59e0b 0%, #b45309 100%);
+}
+
+.ann-bar-col:hover:not(.is-empty) .ann-bar-fill {
+  filter: brightness(1.12);
+}
+
+.ann-bar-lbl {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text);
+  text-transform: uppercase;
+}
+
+/* Highlights Dipendente ("Anno in sintesi") */
+.ann-highlights-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.ann-hl-card {
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-soft-border);
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ann-hl-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.ann-hl-val {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.ann-hl-sub {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+/* Ripartizioni con barre percentuali (Cucina/Sala, Pranzo/Cena, Pagato/Attesa, Extra/Regolari) */
+.ann-splits-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.ann-split-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ann-split-title {
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
+.ann-split-bar {
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  background: var(--border);
+}
+
+.ann-split-seg {
+  height: 100%;
+  transition: width 0.35s ease;
+}
+
+.seg-cucina { background: #b91c1c; }
+.seg-sala { background: #f59e0b; }
+.seg-altro { background: #64748b; }
+.seg-lunch { background: #f59e0b; }
+.seg-dinner { background: #7a1c33; }
+.seg-paid { background: #16a34a; }
+.seg-unpaid { background: #f59e0b; }
+.seg-regular { background: #7a1c33; }
+.seg-extra { background: #d97706; }
+
+.ann-split-legend {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 0.8rem;
+}
+
+/* Heatmap Giorni della Settimana (Lun -> Dom) */
+.ann-heatmap-title {
+  font-weight: 800;
+  font-size: 0.88rem;
+  margin-bottom: 8px;
+  color: var(--text);
+}
+
+.ann-heatmap-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ann-heat-cell {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 4px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ann-heat-day {
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.ann-heat-pct {
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.ann-heat-sub {
+  font-size: 0.68rem;
+  opacity: 0.85;
+}
+
+@media (max-width: 720px) {
+  .ann-highlights-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ann-splits-grid {
+    grid-template-columns: 1fr;
+  }
+  .ann-bar-chart {
+    gap: 3px;
+  }
+  .ann-bar-val {
+    font-size: 0.58rem;
+  }
+  .ann-bar-lbl {
+    font-size: 0.64rem;
+  }
+  .ann-heatmap-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+html.dark-theme .yoy-up { background: #3f1920; color: #fca5a5; }
+html.dark-theme .yoy-down { background: #132d20; color: #86efac; }
+html.dark-theme .yoy-flat { background: #2e2930; color: #d1c5cc; }
+html.dark-theme .ann-split-box { background: var(--surface-2); border-color: var(--border); }
+html.dark-theme .ann-bar-track { background: #261b21; border-color: #462b38; }
+html.dark-theme .ann-bar-fill { background: linear-gradient(180deg, #df5274 0%, #8f213d 100%); }
+
 /* Responsive */
 @media (max-width: 680px) {
   .kpi-grid {
