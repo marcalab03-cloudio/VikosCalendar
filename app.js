@@ -33,6 +33,7 @@ const state = {
   editEmpId: null,
   lastAppError: null,
   waitingSw: null,
+  swReg: null,
   deferredInstallPrompt: null,
   swapTargetCtx: null,
   swapColleagues: []
@@ -270,7 +271,12 @@ async function initApp() {
     el.textContent = appVer;
   });
 
-  // Ripristina preferenza "Testo grande (A+)"
+  // Ripristina preferenze aspetto (Tema scuro + Testo grande A+)
+  if (localStorage.getItem('vikos_dark_theme') === '1') {
+    document.documentElement.classList.add('dark-theme');
+    const chkDk = $('chk-dark-theme');
+    if (chkDk) chkDk.checked = true;
+  }
   if (localStorage.getItem('vikos_large_text') === '1') {
     document.documentElement.classList.add('large-text');
     const chkLt = $('chk-large-text');
@@ -309,6 +315,7 @@ async function initApp() {
     });
 
     navigator.serviceWorker.register('./sw.js').then((reg) => {
+      state.swReg = reg;
       if (reg.waiting && navigator.serviceWorker.controller) {
         showUpdateBanner(reg.waiting);
       }
@@ -380,8 +387,12 @@ async function enterApp(user) {
       }
       $('employee-view').classList.add('hidden');
       $('admin-view').classList.remove('hidden');
-      switchAdminTab('summary');
-      await Promise.all([renderPendingAlerts(), renderAdminSummary()]);
+      const startTab = localStorage.getItem('vikos_admin_start_tab') === 'schedule' ? 'schedule' : 'summary';
+      switchAdminTab(startTab);
+      await Promise.all([
+        renderPendingAlerts(),
+        startTab === 'schedule' ? renderAdminSchedule() : renderAdminSummary()
+      ]);
     } else {
       $('admin-view').classList.add('hidden');
       $('employee-view').classList.remove('hidden');
@@ -3488,16 +3499,88 @@ function bindEvents() {
     $('btn-today-toggle').textContent = hidden ? 'Mostra' : 'Nascondi';
   });
 
-  // Modale Profilo (Testo grande A+, Cambio Password, Guida Installazione)
+  // Helper: cambio tab dentro modale Profilo & Impostazioni
+  function switchProfileTab(tabKey) {
+    document.querySelectorAll('[data-prof-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-prof-tab') === tabKey);
+    });
+    ['account', 'settings', 'security', 'app'].forEach((k) => {
+      $(`prof-pane-${k}`).classList.toggle('hidden', k !== tabKey);
+    });
+  }
+
+  document.querySelectorAll('[data-prof-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => switchProfileTab(btn.getAttribute('data-prof-tab')));
+  });
+
+  // Helper: cambio guida installazione iPhone vs Android
+  function switchInstallOs(osKey) {
+    document.querySelectorAll('[data-install-os]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-install-os') === osKey);
+    });
+    $('install-guide-ios').classList.toggle('hidden', osKey !== 'ios');
+    $('install-guide-android').classList.toggle('hidden', osKey !== 'android');
+  }
+
+  document.querySelectorAll('[data-install-os]').forEach((btn) => {
+    btn.addEventListener('click', () => switchInstallOs(btn.getAttribute('data-install-os')));
+  });
+
+  // Modale Profilo & Impostazioni (4 Sezioni)
   $('btn-open-profile').addEventListener('click', () => {
     if (!state.user) return;
     const u = state.user;
-    const roleLabel = u.role === 'admin' ? 'Capo / Admin' : u.role === 'super' ? 'Super' : 'Dipendente';
-    $('profile-modal-sub').textContent = `${u.full_name} • ${(u.department || '').toUpperCase()} • ${roleLabel}`;
+    const roleLabel = u.role === 'admin' ? 'Capo / Admin' : u.role === 'super' ? 'Super (Responsabile)' : 'Dipendente';
+    const deptLabel = u.department === 'cucina' ? '👨‍🍳 Cucina' : u.department === 'sala' ? '🍽️ Sala' : 'Altro';
+    const initials = (u.full_name || 'VT')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('') || 'VT';
+
+    $('profile-modal-sub').textContent = `${u.full_name} • ${roleLabel}`;
+    $('prof-avatar').textContent = initials;
+    $('prof-full-name').textContent = u.full_name;
+    $('prof-email').textContent = u.email || '—';
+    $('prof-badges').innerHTML = `${deptBadge(u.department)} <span class="badge badge-open">${escapeHtml(roleLabel)}</span>`;
+    $('prof-role-val').textContent = roleLabel;
+    $('prof-dept-val').textContent = deptLabel;
+    if (u.role === 'admin' && Number(u.hourly_rate || 0) <= 0) {
+      $('prof-rate-wrap').classList.add('hidden');
+    } else {
+      $('prof-rate-wrap').classList.remove('hidden');
+      $('prof-rate-val').textContent = `${TU.formatEur(u.hourly_rate || 0)}/h`;
+    }
+
+    // Impostazioni
+    $('chk-dark-theme').checked = document.documentElement.classList.contains('dark-theme');
     $('chk-large-text').checked = document.documentElement.classList.contains('large-text');
+    const isAdmin = u.role === 'admin';
+    $('prof-admin-start-box').classList.toggle('hidden', !isAdmin);
+    if (isAdmin) {
+      $('sel-admin-start-tab').value = localStorage.getItem('vikos_admin_start_tab') === 'schedule' ? 'schedule' : 'summary';
+    }
+
+    // Sicurezza
     $('profile-pass-form').reset();
     $('prof-pass-error').classList.add('hidden');
+    $('prof-conn-status').textContent = db.isDemo
+      ? '🧪 Modalità Demo (dati salvati localmente sul browser)'
+      : '☁️ Connesso al cloud live Supabase (protetto)';
+
+    // Guida installazione: seleziona automaticamente iPhone o Android in base al dispositivo
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    switchInstallOs(isIos ? 'ios' : 'android');
+    switchProfileTab('account');
     openModal('profile-modal');
+  });
+
+  $('chk-dark-theme').addEventListener('change', (e) => {
+    const on = e.target.checked;
+    document.documentElement.classList.toggle('dark-theme', on);
+    localStorage.setItem('vikos_dark_theme', on ? '1' : '0');
+    showToast(on ? 'Tema scuro attivato!' : 'Tema chiaro ripristinato.');
   });
 
   $('chk-large-text').addEventListener('change', (e) => {
@@ -3506,6 +3589,11 @@ function bindEvents() {
     localStorage.setItem('vikos_large_text', on ? '1' : '0');
     syncColumnTop();
     showToast(on ? 'Testo grande attivato!' : 'Testo normale ripristinato.');
+  });
+
+  $('sel-admin-start-tab').addEventListener('change', (e) => {
+    localStorage.setItem('vikos_admin_start_tab', e.target.value);
+    showToast('Schermata di apertura salvata!');
   });
 
   $('profile-pass-form').addEventListener('submit', async (e) => {
@@ -3531,6 +3619,18 @@ function bindEvents() {
     });
   });
 
+  $('btn-logout-all').addEventListener('click', async () => {
+    if (!confirm('Vuoi disconnettere il tuo account da tutti i telefoni e PC collegati?')) return;
+    try {
+      await db.logoutAll();
+      closeModal('profile-modal');
+      showAuthView();
+      showToast('Account disconnesso da tutti i dispositivi.');
+    } catch (err) {
+      showToast('Errore: ' + err.message);
+    }
+  });
+
   $('btn-pwa-install').addEventListener('click', async () => {
     if (!state.deferredInstallPrompt) return;
     state.deferredInstallPrompt.prompt();
@@ -3539,6 +3639,32 @@ function bindEvents() {
       $('btn-pwa-install').classList.add('hidden');
       state.deferredInstallPrompt = null;
     }
+  });
+
+  $('btn-check-updates').addEventListener('click', async () => {
+    const btn = $('btn-check-updates');
+    await withLoading(btn, 'Controllo...', async () => {
+      if (!state.swReg) {
+        showToast('Hai già l\'ultima versione disponibile!');
+        return;
+      }
+      try {
+        await state.swReg.update();
+        if (state.waitingSw || state.swReg.waiting || state.swReg.installing) {
+          showToast('Nuova versione trovata! Premi "Aggiorna ora" in alto.');
+        } else {
+          showToast('App già aggiornata all\'ultima versione!');
+        }
+      } catch {
+        showToast('Impossibile verificare adesso (controlla la connessione).');
+      }
+    });
+  });
+
+  $('btn-prof-support').addEventListener('click', () => {
+    closeModal('profile-modal');
+    $('support-form').reset();
+    openModal('support-modal');
   });
 
   function populateSwapColleaguesSelect() {

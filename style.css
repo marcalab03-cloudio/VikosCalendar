@@ -2065,7 +2065,93 @@ body {
   margin-top: 2px;
 }
 
-/* Modale Profilo */
+/* Modale Profilo & Impostazioni (4 Sezioni) */
+.modal-box-lg {
+  max-width: 560px;
+}
+
+.profile-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 4px;
+  border-radius: 12px;
+  margin-bottom: 14px;
+}
+
+.profile-tab {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 4px;
+  border-radius: 9px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.profile-tab.active {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.profile-hero-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: linear-gradient(135deg, #681529 0%, #8f213d 100%);
+  color: #ffffff;
+  border-radius: 14px;
+  padding: 16px;
+}
+
+.profile-hero-card .muted {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.prof-avatar {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+  border: 2px solid rgba(255, 255, 255, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 1px;
+  flex-shrink: 0;
+}
+
+.prof-name {
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.prof-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.profile-info-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.profile-info-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .profile-box {
   background: var(--primary-soft);
   border: 1px solid var(--primary-soft-border);
@@ -2094,6 +2180,220 @@ body {
   width: 20px;
   height: 20px;
   accent-color: var(--primary);
+}
+
+/* Guida visiva installazione telefono */
+.install-warn-box {
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #78350f;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.os-switch-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.os-switch-btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 9px 8px;
+  border-radius: 10px;
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.os-switch-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.install-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.install-step-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 10px 12px;
+}
+
+.install-step-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.install-step-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.88rem;
+}
+
+.install-svg {
+  width: 100%;
+  max-width: 300px;
+  height: auto;
+  display: block;
+  margin-top: 3px;
+}
+
+/* ========================================================================= */
+/* TEMA SCURO (DARK MODE — Antracite + Amaranto Profondo)                    */
+/* ========================================================================= */
+html.dark-theme {
+  --bg: #141013;
+  --surface: #1f191d;
+  --border: #3a2c33;
+  --text: #f5edf0;
+  --muted: #b7a3ac;
+  --primary: #b83354;
+  --primary-hover: #d14568;
+  --accent: #d14568;
+  --primary-soft: #2a1d23;
+  --primary-soft-border: #523240;
+  --success: #4ade80;
+  --success-bg: #132f20;
+  --warn: #fbbf24;
+  --warn-bg: #332510;
+  --danger: #f87171;
+  --danger-bg: #36171a;
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+html.dark-theme body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle at 12% 18%, rgba(184, 51, 84, 0.14) 0%, transparent 42%),
+    radial-gradient(circle at 88% 82%, rgba(184, 51, 84, 0.14) 0%, transparent 45%);
+}
+
+html.dark-theme body::before,
+html.dark-theme body::after {
+  opacity: 0.18;
+  filter: brightness(1.8);
+}
+
+html.dark-theme input,
+html.dark-theme select,
+html.dark-theme textarea {
+  background: #171216;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+html.dark-theme .btn-secondary,
+html.dark-theme .btn-icon {
+  background: #2b2227;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+html.dark-theme .btn-secondary:hover,
+html.dark-theme .btn-icon:hover {
+  background: #382b32;
+}
+
+html.dark-theme .today-overview-card {
+  background: linear-gradient(180deg, #241c21 0%, #1d171b 100%);
+}
+
+html.dark-theme .today-slot-col,
+html.dark-theme .adm-day-body,
+html.dark-theme .adm-day-group,
+html.dark-theme .adm-day-summary,
+html.dark-theme .detail-toolbar,
+html.dark-theme .emp-week-cell,
+html.dark-theme .sched-table,
+html.dark-theme .sched-table th,
+html.dark-theme .sched-table td {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+html.dark-theme .adm-day-emp-row {
+  border-top-color: var(--border);
+}
+
+html.dark-theme .adm-day-emp-row:hover {
+  background: #2b2127;
+}
+
+html.dark-theme .emp-week-cell.needs-hours {
+  background: #2f2311;
+  border-color: #b45309;
+}
+
+html.dark-theme .week-unavails-box {
+  background: #31171a;
+  border-color: #7f1d1d;
+  color: #fecaca;
+}
+
+html.dark-theme .week-unavail-pill {
+  background: #221316;
+  border-color: #991b1b;
+  color: #fecaca;
+}
+
+html.dark-theme .swap-banner {
+  background: #162238;
+  border-color: #2563eb;
+}
+
+html.dark-theme .swap-banner-header {
+  color: #93c5fd;
+}
+
+html.dark-theme .install-warn-box {
+  background: #332510;
+  border-color: #b45309;
+  color: #fde68a;
+}
+
+html.dark-theme .greek-meander-strip {
+  background-color: var(--surface);
+}
+
+html.dark-theme .admin-nav {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+@media (max-width: 520px) {
+  .profile-tabs {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .profile-info-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Mobile Bottom Tab Bar (stile app nativa su smartphone) */

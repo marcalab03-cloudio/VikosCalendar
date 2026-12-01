@@ -369,6 +369,10 @@ class DemoDataService {
     localStorage.removeItem(this.SESSION_KEY);
   }
 
+  async logoutAll() {
+    localStorage.removeItem(this.SESSION_KEY);
+  }
+
   async resetPassword(email) {
     if (!email || !email.includes('@')) throw new Error('Inserisci un indirizzo email valido.');
     return 'In Modalità Demo la password è sempre "demo123". Con Supabase verrà inviata una vera email di reset!';
@@ -1176,6 +1180,11 @@ class SupabaseDataService {
 
   async logout() {
     await this.client.auth.signOut();
+  }
+
+  async logoutAll() {
+    const { error } = await this.client.auth.signOut({ scope: 'global' });
+    if (error) throw new Error(error.message);
   }
 
   async resetPassword(email) {

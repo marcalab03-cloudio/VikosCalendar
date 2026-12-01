@@ -904,26 +904,80 @@
   </div>
 
   <!-- ====================================================================== -->
-  <!-- MODALE: PROFILO UTENTE (Password, Testo Grande A+, Guida Installa)     -->
+  <!-- MODALE: PROFILO & IMPOSTAZIONI (4 Sezioni Professionali)               -->
   <!-- ====================================================================== -->
   <div id="profile-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop"></div>
-    <div class="modal-box">
+    <div class="modal-box modal-box-lg">
       <div class="modal-header">
         <div>
-          <h3>👤 Il mio profilo</h3>
+          <h3>⚙️ Profilo & Impostazioni</h3>
           <div id="profile-modal-sub" class="muted small-text"></div>
         </div>
         <button type="button" class="btn-close" data-close-modal="profile-modal">&times;</button>
       </div>
 
-      <div class="stack">
-        <!-- Accessibilità: Testo grande A+ -->
+      <!-- Tab Sezioni Profilo -->
+      <div class="profile-tabs" role="tablist">
+        <button type="button" class="profile-tab active" data-prof-tab="account">👤 Account</button>
+        <button type="button" class="profile-tab" data-prof-tab="settings">🎨 Impostazioni</button>
+        <button type="button" class="profile-tab" data-prof-tab="security">🔒 Sicurezza</button>
+        <button type="button" class="profile-tab" data-prof-tab="app">📲 App & Aiuto</button>
+      </div>
+
+      <!-- SEZIONE 1: ACCOUNT -->
+      <div id="prof-pane-account" class="profile-pane stack">
+        <div class="profile-hero-card">
+          <div id="prof-avatar" class="prof-avatar">VT</div>
+          <div>
+            <div id="prof-full-name" class="prof-name">Nome</div>
+            <div id="prof-email" class="muted small-text">email@esempio.it</div>
+            <div id="prof-badges" class="prof-badges"></div>
+          </div>
+        </div>
+
+        <div class="profile-box">
+          <div class="profile-info-grid">
+            <div class="profile-info-item">
+              <span class="muted small-text">Ruolo</span>
+              <strong id="prof-role-val">—</strong>
+            </div>
+            <div class="profile-info-item">
+              <span class="muted small-text">Reparto</span>
+              <strong id="prof-dept-val">—</strong>
+            </div>
+            <div id="prof-rate-wrap" class="profile-info-item">
+              <span class="muted small-text">Paga oraria attuale</span>
+              <strong id="prof-rate-val">—</strong>
+            </div>
+            <div class="profile-info-item">
+              <span class="muted small-text">Stato account</span>
+              <strong style="color:var(--success);">✅ Attivo</strong>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SEZIONE 2: IMPOSTAZIONI (Aspetto & Comodità) -->
+      <div id="prof-pane-settings" class="profile-pane stack hidden">
         <div class="profile-box">
           <div class="profile-row">
             <div>
-              <strong>🔠 Testo grande (A+)</strong>
-              <div class="muted small-text">Ingrandisce scritte e pulsanti su questo dispositivo</div>
+              <strong>🌙 Tema scuro (Dark Mode)</strong>
+              <div class="muted small-text">Sfondo scuro riposante, ideale a fine servizio serale</div>
+            </div>
+            <label class="switch-inline">
+              <input type="checkbox" id="chk-dark-theme" />
+              <span>Scuro</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="profile-box">
+          <div class="profile-row">
+            <div>
+              <strong>🔠 Testo e pulsanti grandi (A+)</strong>
+              <div class="muted small-text">Ingrandisce scritte e bottoni su questo dispositivo</div>
             </div>
             <label class="switch-inline">
               <input type="checkbox" id="chk-large-text" />
@@ -932,7 +986,20 @@
           </div>
         </div>
 
-        <!-- Cambio password autonomo -->
+        <div id="prof-admin-start-box" class="profile-box hidden">
+          <label class="field">
+            <span><strong>📌 Schermata di apertura (Capo)</strong></span>
+            <span class="muted small-text">Scegli cosa vedere subito quando apri l'app</span>
+            <select id="sel-admin-start-tab">
+              <option value="schedule">🗓️ Turni settimanali + Oggi al Vikos</option>
+              <option value="summary">📊 Riepilogo Mensile & Pagamenti</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <!-- SEZIONE 3: SICUREZZA -->
+      <div id="prof-pane-security" class="profile-pane stack hidden">
         <form id="profile-pass-form" class="profile-box stack">
           <strong>🔑 Cambia password</strong>
           <label class="field">
@@ -947,13 +1014,161 @@
           <button type="submit" id="btn-prof-save-pass" class="btn btn-primary btn-sm">Salva nuova password</button>
         </form>
 
-        <!-- Guida installazione app su telefono -->
         <div class="profile-box stack">
-          <strong>📲 Installa Vikos Turni sul telefono</strong>
-          <button type="button" id="btn-pwa-install" class="btn btn-approve btn-sm hidden">⬇️ Installa subito sul dispositivo</button>
-          <div class="small-text muted" style="line-height:1.5;">
-            • <strong>iPhone (Safari):</strong> tocca l'icona <strong>Condividi ⬆️</strong> in basso e poi <strong>"Aggiungi alla schermata Home"</strong>.<br/>
-            • <strong>Android (Chrome):</strong> tocca i <strong>3 puntini ⋮</strong> in alto a destra e poi <strong>"Installa app"</strong> o <strong>"Aggiungi a schermata Home"</strong>.
+          <div class="profile-row">
+            <div>
+              <strong>📡 Stato connessione</strong>
+              <div id="prof-conn-status" class="muted small-text">—</div>
+            </div>
+          </div>
+          <button type="button" id="btn-logout-all" class="btn btn-danger btn-sm">🚪 Disconnetti da tutti i dispositivi</button>
+        </div>
+      </div>
+
+      <!-- SEZIONE 4: APP & AIUTO (Guida Visiva Installazione + Aggiornamenti + Supporto) -->
+      <div id="prof-pane-app" class="profile-pane stack hidden">
+        <div class="profile-box stack">
+          <div class="profile-row">
+            <div>
+              <strong>📲 Metti Vikos Turni sulla Home del telefono</strong>
+              <div class="muted small-text">Così la apri con un tocco come una vera app (senza cercare il link!)</div>
+            </div>
+          </div>
+
+          <button type="button" id="btn-pwa-install" class="btn btn-approve hidden">⬇️ Installa subito sul dispositivo (1 tocco)</button>
+
+          <div class="install-warn-box">
+            <strong>⚠️ IMPORTANTE se hai aperto il link da WhatsApp:</strong><br/>
+            Da dentro WhatsApp non si può installare! Prima aprilo nel browser vero:
+            su <strong>iPhone</strong> tocca l'icona della bussola Safari in basso a destra;
+            su <strong>Android</strong> tocca i 3 puntini <strong>⋮</strong> in alto e poi <strong>"Apri in Chrome"</strong>.
+          </div>
+
+          <!-- Switcher iPhone vs Android -->
+          <div class="os-switch-row">
+            <button type="button" class="os-switch-btn active" data-install-os="ios">🍎 Guida iPhone (Safari)</button>
+            <button type="button" class="os-switch-btn" data-install-os="android">🤖 Guida Android (Chrome)</button>
+          </div>
+
+          <!-- GUIDA VISIVA IPHONE (SAFARI) -->
+          <div id="install-guide-ios" class="install-steps">
+            <div class="install-step-card">
+              <div class="install-step-num">1</div>
+              <div class="install-step-body">
+                <strong>Tocca il tasto "Condividi" in basso su Safari</strong>
+                <div class="muted small-text">È il quadratino con la freccia verso l'alto al centro della barra in fondo allo schermo.</div>
+                <svg class="install-svg" viewBox="0 0 280 56" aria-hidden="true">
+                  <rect x="2" y="4" width="276" height="48" rx="12" fill="#f3f4f6" stroke="#d1d5db"/>
+                  <text x="26" y="34" font-size="16" fill="#9ca3af">‹</text>
+                  <text x="68" y="34" font-size="16" fill="#9ca3af">›</text>
+                  <circle cx="140" cy="28" r="20" fill="#fdf2f4" stroke="#7a1c33" stroke-width="2.5"/>
+                  <rect x="131" y="23" width="18" height="15" rx="2" fill="none" stroke="#7a1c33" stroke-width="2"/>
+                  <path d="M140 28 V14 M135 19 L140 14 L145 19" fill="none" stroke="#7a1c33" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                  <text x="196" y="33" font-size="15" fill="#9ca3af">📖</text>
+                  <text x="242" y="33" font-size="15" fill="#9ca3af">❏</text>
+                </svg>
+              </div>
+            </div>
+
+            <div class="install-step-card">
+              <div class="install-step-num">2</div>
+              <div class="install-step-body">
+                <strong>Scorri in basso e tocca "Aggiungi alla schermata Home"</strong>
+                <div class="muted small-text">Se non la vedi subito, fai scorrere il menu verso l'alto finché appare l'icona con il <strong>+</strong>.</div>
+                <svg class="install-svg" viewBox="0 0 280 54" aria-hidden="true">
+                  <rect x="2" y="4" width="276" height="46" rx="11" fill="#ffffff" stroke="#7a1c33" stroke-width="2"/>
+                  <text x="16" y="32" font-size="12.5" font-weight="700" fill="#231218">Aggiungi alla schermata Home</text>
+                  <rect x="240" y="16" width="22" height="22" rx="5" fill="#fdf2f4" stroke="#7a1c33" stroke-width="1.8"/>
+                  <path d="M251 21 V33 M245 27 H257" stroke="#7a1c33" stroke-width="2.2" stroke-linecap="round"/>
+                </svg>
+              </div>
+            </div>
+
+            <div class="install-step-card">
+              <div class="install-step-num">3</div>
+              <div class="install-step-body">
+                <strong>Premi "Aggiungi" in alto a destra — Fatto!</strong>
+                <div class="muted small-text">Troverai l'icona amaranto <strong>Vikos Turni</strong> tra le tue app sul telefono.</div>
+                <svg class="install-svg" viewBox="0 0 280 54" aria-hidden="true">
+                  <rect x="2" y="4" width="276" height="46" rx="11" fill="#f9fafb" stroke="#d1d5db"/>
+                  <rect x="14" y="12" width="30" height="30" rx="7" fill="#7a1c33"/>
+                  <rect x="22" y="17" width="14" height="3" fill="#fff"/>
+                  <rect x="25" y="21" width="8" height="13" fill="#fff"/>
+                  <rect x="21" y="35" width="16" height="3" fill="#fff"/>
+                  <text x="54" y="26" font-size="12" font-weight="700" fill="#231218">Vikos Turni</text>
+                  <text x="54" y="39" font-size="10" fill="#6d555d">Icona pronta sulla Home</text>
+                  <rect x="196" y="14" width="72" height="26" rx="8" fill="#7a1c33"/>
+                  <text x="232" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">Aggiungi</text>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- GUIDA VISIVA ANDROID (CHROME) -->
+          <div id="install-guide-android" class="install-steps hidden">
+            <div class="install-step-card">
+              <div class="install-step-num">1</div>
+              <div class="install-step-body">
+                <strong>Tocca i 3 puntini ⋮ in alto a destra su Chrome</strong>
+                <div class="muted small-text">Li trovi accanto alla barra dell'indirizzo del sito, nell'angolo in alto a destra.</div>
+                <svg class="install-svg" viewBox="0 0 280 54" aria-hidden="true">
+                  <rect x="2" y="4" width="276" height="46" rx="12" fill="#f3f4f6" stroke="#d1d5db"/>
+                  <rect x="14" y="14" width="206" height="26" rx="13" fill="#ffffff" stroke="#e5e7eb"/>
+                  <text x="28" y="31" font-size="11" fill="#6b7280">🔒 vikosturni • github.io</text>
+                  <circle cx="252" cy="27" r="18" fill="#fdf2f4" stroke="#7a1c33" stroke-width="2.5"/>
+                  <circle cx="252" cy="19" r="2.3" fill="#7a1c33"/>
+                  <circle cx="252" cy="27" r="2.3" fill="#7a1c33"/>
+                  <circle cx="252" cy="35" r="2.3" fill="#7a1c33"/>
+                </svg>
+              </div>
+            </div>
+
+            <div class="install-step-card">
+              <div class="install-step-num">2</div>
+              <div class="install-step-body">
+                <strong>Tocca "Installa app" (o "Aggiungi a schermata Home")</strong>
+                <div class="muted small-text">Nel menu che si apre, scegli la voce con l'icona del telefono e la freccia.</div>
+                <svg class="install-svg" viewBox="0 0 280 54" aria-hidden="true">
+                  <rect x="2" y="4" width="276" height="46" rx="11" fill="#ffffff" stroke="#7a1c33" stroke-width="2"/>
+                  <rect x="16" y="15" width="16" height="24" rx="3" fill="#fdf2f4" stroke="#7a1c33" stroke-width="1.8"/>
+                  <path d="M24 20 V31 M20 27 L24 31 L28 27" fill="none" stroke="#7a1c33" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  <text x="44" y="25" font-size="12.5" font-weight="700" fill="#231218">Installa app</text>
+                  <text x="44" y="39" font-size="10.5" fill="#6d555d">oppure "Aggiungi a schermata Home"</text>
+                </svg>
+              </div>
+            </div>
+
+            <div class="install-step-card">
+              <div class="install-step-num">3</div>
+              <div class="install-step-body">
+                <strong>Conferma su "Installa" — Fatto!</strong>
+                <div class="muted small-text">Dopo 2 secondi l'icona amaranto <strong>Vikos Turni</strong> comparirà sulla Home del telefono.</div>
+                <svg class="install-svg" viewBox="0 0 280 54" aria-hidden="true">
+                  <rect x="2" y="4" width="276" height="46" rx="11" fill="#f9fafb" stroke="#d1d5db"/>
+                  <rect x="14" y="12" width="30" height="30" rx="7" fill="#7a1c33"/>
+                  <rect x="22" y="17" width="14" height="3" fill="#fff"/>
+                  <rect x="25" y="21" width="8" height="13" fill="#fff"/>
+                  <rect x="21" y="35" width="16" height="3" fill="#fff"/>
+                  <text x="54" y="26" font-size="12" font-weight="700" fill="#231218">Installare Vikos Turni?</text>
+                  <text x="54" y="39" font-size="10" fill="#6d555d">App leggera • 0 spazio occupato</text>
+                  <rect x="200" y="14" width="68" height="26" rx="8" fill="#15803d"/>
+                  <text x="234" y="31" text-anchor="middle" font-size="12" font-weight="700" fill="#ffffff">Installa</text>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="profile-box stack">
+          <div class="profile-row">
+            <div>
+              <strong>🔄 Aggiornamenti & Supporto</strong>
+              <div class="muted small-text">Versione installata: <strong class="app-version-label">v1.0.0</strong></div>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button type="button" id="btn-check-updates" class="btn btn-secondary btn-sm">🔄 Controlla aggiornamenti</button>
+            <button type="button" id="btn-prof-support" class="btn btn-whatsapp btn-sm">🆘 Segnala problema</button>
           </div>
         </div>
       </div>
