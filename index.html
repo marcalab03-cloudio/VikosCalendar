@@ -28,12 +28,6 @@
     <button id="btn-reset-demo" class="btn-link-light" title="Ripristina dati demo iniziali">Ripristina demo</button>
   </div>
 
-  <!-- Banner Aggiornamento Automatico PWA -->
-  <div id="update-banner" class="update-banner no-print hidden">
-    <span>✨ Nuova versione dell'app disponibile!</span>
-    <button type="button" id="btn-apply-update" class="btn-update-now">🔄 Aggiorna ora</button>
-  </div>
-
   <!-- ====================================================================== -->
   <!-- SCHERMATA AUTENTICAZIONE (Login + Registrazione con Codice Invito)     -->
   <!-- ====================================================================== -->
@@ -1264,6 +1258,25 @@
           <button type="submit" id="btn-save-swap" class="btn btn-primary">Invia proposta</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- POP-UP AGGIORNAMENTO APP (Semi-forzato, impossibile da ignorare)       -->
+  <!-- ====================================================================== -->
+  <div id="update-modal" class="modal update-modal-overlay hidden no-print" role="dialog" aria-modal="true" aria-labelledby="update-modal-title">
+    <div class="modal-backdrop update-modal-backdrop"></div>
+    <div class="modal-box update-modal-box">
+      <div class="update-modal-icon" aria-hidden="true">✨</div>
+      <h3 id="update-modal-title" style="margin:0 0 8px;">Aggiornamento disponibile!</h3>
+      <p class="muted" style="margin:0 0 18px;font-size:0.95rem;line-height:1.45;">
+        È uscita una nuova versione di <strong>Vikos Turni</strong> con miglioramenti e correzioni.<br/>
+        Aggiorna subito per continuare senza problemi (ci vogliono 2 secondi).
+      </p>
+      <button type="button" id="btn-apply-update" class="btn btn-primary btn-full update-cta-btn">🔄 Aggiorna adesso</button>
+      <button type="button" id="btn-defer-update" class="btn-link-muted" style="margin-top:12px;font-size:0.8rem;opacity:0.75;">
+        Rimanda un attimo (sto finendo di scrivere)
+      </button>
     </div>
   </div>
 

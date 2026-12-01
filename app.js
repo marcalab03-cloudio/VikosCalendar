@@ -300,14 +300,13 @@ async function initApp() {
     openModal('recovery-modal');
   });
 
-  // Service Worker + Banner automatico "Nuova versione disponibile"
+  // Service Worker + Pop-up semi-forzato "Aggiornamento disponibile"
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     let reloadingForUpdate = false;
-    const showUpdateBanner = (worker) => {
+    const showUpdateModal = (worker) => {
       if (!worker) return;
       state.waitingSw = worker;
-      $('update-banner').classList.remove('hidden');
-      syncColumnTop();
+      $('update-modal').classList.remove('hidden');
     };
 
     navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -319,25 +318,54 @@ async function initApp() {
     navigator.serviceWorker.register('./sw.js').then((reg) => {
       state.swReg = reg;
       if (reg.waiting && navigator.serviceWorker.controller) {
-        showUpdateBanner(reg.waiting);
+        showUpdateModal(reg.waiting);
       }
       reg.addEventListener('updatefound', () => {
         const newWorker = reg.installing;
         if (!newWorker) return;
         newWorker.addEventListener('statechange', () => {
           if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-            showUpdateBanner(newWorker);
+            showUpdateModal(newWorker);
           }
         });
       });
-      // Ricontrolla aggiornamenti ogni volta che l'utente riapre l'app dal telefono
+      // Ricontrolla aggiornamenti ogni 5 minuti e quando l'utente riapre l'app
+      setInterval(() => { reg.update().catch(() => {}); }, 5 * 60 * 1000);
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
           reg.update().catch(() => {});
+          if (state.waitingSw) showUpdateModal(state.waitingSw);
         }
       });
     }).catch(() => {});
   }
+
+  // Auto-aggiornamento silenzioso dati quando si torna sull'app (così il Capo vede subito nuove ore/indisponibilità)
+  let lastAutoRefresh = 0;
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible' || !state.user) return;
+    if (document.querySelector('.modal:not(.hidden)')) return; // mai disturbare un modale aperto
+    const nowMs = Date.now();
+    if (nowMs - lastAutoRefresh < 20000) return; // max una volta ogni 20 secondi
+    lastAutoRefresh = nowMs;
+    try {
+      if (state.user.role === 'admin') {
+        const tasks = [renderPendingAlerts()];
+        if (state.activeAdminTab === 'schedule') tasks.push(renderAdminSchedule());
+        else if (state.activeAdminTab === 'summary') tasks.push(renderAdminSummary());
+        else if (state.activeAdminTab === 'annual') tasks.push(renderAdminAnnual());
+        else if (state.activeAdminTab === 'employees') tasks.push(renderAdminEmployees());
+        await Promise.all(tasks);
+      } else {
+        const tasks = [renderTodayHero(true), renderEmployeeWeek(), renderEmployeeMonth(), renderMissingShiftsBanner()];
+        if (state.user.role === 'super') {
+          tasks.push(renderPendingAlerts());
+          if (state.activeEmpTab === 'schedule') tasks.push(renderAdminSchedule());
+        }
+        await Promise.all(tasks);
+      }
+    } catch { /* silenzioso */ }
+  });
 
   if (db.isDemo) {
     $('demo-banner').classList.remove('hidden');
@@ -3593,13 +3621,27 @@ function bindEvents() {
     }
   });
 
-  // Aggiornamento immediato PWA dal banner
+  // Aggiornamento immediato PWA dal pop-up centrale (semi-forzato)
   $('btn-apply-update').addEventListener('click', () => {
+    const btn = $('btn-apply-update');
+    btn.disabled = true;
+    btn.textContent = 'Aggiornamento in corso...';
     if (state.waitingSw) {
       state.waitingSw.postMessage({ type: 'SKIP_WAITING' });
     } else {
       window.location.reload();
     }
+  });
+
+  // Rimanda temporaneamente il pop-up (si ripresenta dopo 60 secondi o al rientro sull'app)
+  $('btn-defer-update').addEventListener('click', () => {
+    $('update-modal').classList.add('hidden');
+    showToast('Ricordati di aggiornare appena finisci!');
+    setTimeout(() => {
+      if (state.waitingSw && !document.querySelector('.modal:not(.hidden)')) {
+        $('update-modal').classList.remove('hidden');
+      }
+    }, 60000);
   });
 
   // Apertura modale "Segnala un problema" (WhatsApp sviluppatore)
@@ -3940,8 +3982,12 @@ function bindEvents() {
       }
       try {
         await state.swReg.update();
-        if (state.waitingSw || state.swReg.waiting || state.swReg.installing) {
-          showToast('Nuova versione trovata! Premi "Aggiorna ora" in alto.');
+        if (state.waitingSw || state.swReg.waiting) {
+          state.waitingSw = state.waitingSw || state.swReg.waiting;
+          closeModal('profile-modal');
+          $('update-modal').classList.remove('hidden');
+        } else if (state.swReg.installing) {
+          showToast('Download aggiornamento in corso...');
         } else {
           showToast('App già aggiornata all\'ultima versione!');
         }
@@ -4084,7 +4130,11 @@ function bindEvents() {
     btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
   });
   document.querySelectorAll('.modal-backdrop').forEach((bg) => {
-    bg.addEventListener('click', () => bg.closest('.modal').classList.add('hidden'));
+    bg.addEventListener('click', () => {
+      const modal = bg.closest('.modal');
+      if (modal && modal.id === 'update-modal') return; // il pop-up aggiornamento non si chiude cliccando fuori
+      modal.classList.add('hidden');
+    });
   });
 }
 
