@@ -34,7 +34,8 @@ const state = {
   lastAppError: null,
   waitingSw: null,
   deferredInstallPrompt: null,
-  swapTargetCtx: null
+  swapTargetCtx: null,
+  swapColleagues: []
 };
 
 // --- Utilità DOM ---
@@ -877,7 +878,7 @@ function formatSwapSlotLabel(slot) {
 function renderEmployeeSwapBanner(swaps) {
   const banner = $('emp-swap-banner');
   const list = $('emp-swap-list');
-  const active = (swaps || []).filter((s) => s.status === 'pending_colleague' || s.status === 'pending_approval');
+  const active = (swaps || []).filter((s) => s.status === 'pending_colleague');
 
   if (active.length === 0) {
     banner.classList.add('hidden');
@@ -893,7 +894,7 @@ function renderEmployeeSwapBanner(swaps) {
     const item = document.createElement('div');
     item.className = 'pending-item';
 
-    if (isIncoming && s.status === 'pending_colleague') {
+    if (isIncoming) {
       item.innerHTML = `
         <div>
           <strong>${escapeHtml(s.requester_name)}</strong> ti chiede di coprire <strong>${formatDayLabel(s.work_date)}</strong> (${formatSwapSlotLabel(s.slot)})
@@ -904,21 +905,11 @@ function renderEmployeeSwapBanner(swaps) {
           <button type="button" class="btn btn-danger btn-sm" data-swap-id="${s.id}" data-swap-action="reject">❌ Rifiuto</button>
         </div>
       `;
-    } else if (isIncoming && s.status === 'pending_approval') {
-      item.innerHTML = `
-        <div>
-          Hai accettato lo scambio con <strong>${escapeHtml(s.requester_name)}</strong> per <strong>${formatDayLabel(s.work_date)}</strong> (${formatSwapSlotLabel(s.slot)})
-          <div class="small-text muted">⏳ In attesa di conferma del Capo / Super</div>
-        </div>
-      `;
     } else {
-      const statusTxt = s.status === 'pending_colleague'
-        ? `⏳ In attesa risposta di ${escapeHtml(s.target_name)}`
-        : `✅ ${escapeHtml(s.target_name)} ha accettato • ⏳ In attesa conferma Capo / Super`;
       item.innerHTML = `
         <div>
           Hai proposto a <strong>${escapeHtml(s.target_name)}</strong> il turno di <strong>${formatDayLabel(s.work_date)}</strong> (${formatSwapSlotLabel(s.slot)})
-          <div class="small-text muted">${statusTxt}</div>
+          <div class="small-text muted">⏳ In attesa risposta di ${escapeHtml(s.target_name)} (appena accetta il calendario si aggiorna subito)</div>
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-secondary btn-sm" data-swap-id="${s.id}" data-swap-action="cancel">Annulla</button>
@@ -1244,13 +1235,13 @@ async function openEmployeeMonthDetailModal(year, monthIndex) {
 // VISTA CAPO (ADMIN)
 // ============================================================================
 async function renderPendingAlerts() {
-  const [pending, pendingSwaps] = await Promise.all([
+  const [pending, unseenSwaps] = await Promise.all([
     db.getPendingExtraShifts(),
-    db.getPendingApprovalSwaps()
+    db.getUnseenApprovedSwaps()
   ]);
   const card = $('admin-pending-alerts');
   const list = $('pending-alerts-list');
-  const totalCount = pending.length + pendingSwaps.length;
+  const totalCount = pending.length + unseenSwaps.length;
 
   if (totalCount === 0) {
     card.classList.add('hidden');
@@ -1258,25 +1249,30 @@ async function renderPendingAlerts() {
   }
 
   card.classList.remove('hidden');
-  $('pending-alert-title').textContent = `🔔 ${totalCount} ${totalCount === 1 ? 'richiesta' : 'richieste'} da confermare`;
+  if (pending.length > 0 && unseenSwaps.length > 0) {
+    $('pending-alert-title').textContent = `🔔 ${pending.length} da confermare • ℹ️ ${unseenSwaps.length} ${unseenSwaps.length === 1 ? 'scambio effettuato' : 'scambi effettuati'}`;
+  } else if (pending.length > 0) {
+    $('pending-alert-title').textContent = `🔔 ${pending.length} ${pending.length === 1 ? 'turno' : 'turni'} da confermare (straordinari / modifiche >5gg)`;
+  } else {
+    $('pending-alert-title').textContent = `ℹ️ ${unseenSwaps.length} ${unseenSwaps.length === 1 ? 'scambio turno effettuato' : 'scambi turno effettuati'} (calendario già aggiornato)`;
+  }
   list.innerHTML = '';
 
-  // Prima gli scambi turno accettati dai colleghi
-  for (const sw of pendingSwaps) {
+  // Avvisi informativi (non bloccanti) per gli scambi già completati in automatico
+  for (const sw of unseenSwaps) {
     const item = document.createElement('div');
     item.className = 'pending-item';
     item.innerHTML = `
       <div>
-        <span class="badge badge-open">🔄 Scambio turno</span> ${deptBadge(sw.department)}
+        <span class="badge badge-open">ℹ️ Scambio effettuato</span> ${deptBadge(sw.department)}
         <strong>${escapeHtml(sw.requester_name)}</strong> ➔ <strong>${escapeHtml(sw.target_name)}</strong>
         — <strong>${formatDayLabel(sw.work_date)}</strong> (${formatSwapSlotLabel(sw.slot)})
         <div class="small-text muted">
-          Il collega ha già accettato${sw.note ? ` • 📝 ${escapeHtml(sw.note)}` : ''}
+          Calendario già aggiornato automaticamente${sw.note ? ` • 📝 ${escapeHtml(sw.note)}` : ''}
         </div>
       </div>
       <div class="btn-row">
-        <button type="button" class="btn btn-approve btn-sm" data-review-swap-id="${sw.id}" data-approve="true">✅ Approva scambio</button>
-        <button type="button" class="btn btn-danger btn-sm" data-review-swap-id="${sw.id}" data-approve="false">❌ Rifiuta</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-dismiss-swap-id="${sw.id}">✅ Ho visto</button>
       </div>
     `;
     list.appendChild(item);
@@ -2813,17 +2809,15 @@ function bindEvents() {
     await renderAdminEmployees();
   });
 
-  // Admin e Super: Approva / Rifiuta turni straordinari o scambi turno dall'alert in alto
+  // Admin e Super: Approva / Rifiuta turni straordinari o segna "Ho visto" gli scambi turno
   $('pending-alerts-list').addEventListener('click', async (e) => {
-    const swapBtn = e.target.closest('[data-review-swap-id]');
-    if (swapBtn) {
-      const swapId = swapBtn.getAttribute('data-review-swap-id');
-      const approve = swapBtn.getAttribute('data-approve') === 'true';
-      await withLoading(swapBtn, '...', async () => {
+    const dismissSwapBtn = e.target.closest('[data-dismiss-swap-id]');
+    if (dismissSwapBtn) {
+      const swapId = dismissSwapBtn.getAttribute('data-dismiss-swap-id');
+      await withLoading(dismissSwapBtn, '...', async () => {
         try {
-          await db.reviewShiftSwap(swapId, approve);
-          showToast(approve ? 'Scambio approvato e calendario aggiornato!' : 'Scambio rifiutato.');
-          await Promise.all([renderPendingAlerts(), renderAdminSchedule()]);
+          await db.dismissApprovedSwap(swapId);
+          await renderPendingAlerts();
         } catch (err) {
           showToast('Errore: ' + err.message);
         }
@@ -3547,11 +3541,48 @@ function bindEvents() {
     }
   });
 
+  function populateSwapColleaguesSelect() {
+    const slot = $('swap-slot').value;
+    const moveLunch = slot === 'lunch' || slot === 'both';
+    const moveDinner = slot === 'dinner' || slot === 'both';
+    const targetSel = $('swap-target');
+    const colleagues = state.swapColleagues || [];
+
+    if (colleagues.length === 0) {
+      targetSel.innerHTML = '<option value="">Nessun collega attivo nel tuo reparto</option>';
+      return;
+    }
+
+    const free = [];
+    const busy = [];
+    for (const c of colleagues) {
+      const isBusy = (moveLunch && c.busy_lunch) || (moveDinner && c.busy_dinner);
+      if (isBusy) busy.push(c);
+      else free.push(c);
+    }
+
+    const opts = [];
+    if (free.length === 0) {
+      opts.push('<option value="">Tutti i colleghi del reparto sono già in turno</option>');
+    } else {
+      for (const c of free) {
+        opts.push(`<option value="${c.id}">${escapeHtml(c.full_name)} (libero)</option>`);
+      }
+    }
+    for (const c of busy) {
+      opts.push(`<option value="" disabled>${escapeHtml(c.full_name)} — già in turno</option>`);
+    }
+    targetSel.innerHTML = opts.join('');
+  }
+
+  $('swap-slot').addEventListener('change', populateSwapColleaguesSelect);
+
   // Dipendente: Proponi Scambio Turno dalla Hero Card
   $('btn-hero-swap').addEventListener('click', async () => {
     const ctx = state.todayContext;
     if (!ctx || !ctx.sched || ctx.dateISO <= TU.todayISO()) return;
     state.swapTargetCtx = ctx;
+    state.swapColleagues = [];
     $('swap-modal-title').textContent = `🔄 Scambio turno — ${formatDayLabel(ctx.dateISO)}`;
     $('swap-error').classList.add('hidden');
     $('swap-note').value = '';
@@ -3573,14 +3604,8 @@ function bindEvents() {
     targetSel.innerHTML = '<option value="">Caricamento colleghi...</option>';
     openModal('swap-modal');
     try {
-      const colleagues = await db.getSameDeptColleagues(state.user.id);
-      if (colleagues.length === 0) {
-        targetSel.innerHTML = '<option value="">Nessun collega attivo nel tuo reparto</option>';
-      } else {
-        targetSel.innerHTML = colleagues
-          .map((c) => `<option value="${c.id}">${escapeHtml(c.full_name)}</option>`)
-          .join('');
-      }
+      state.swapColleagues = await db.getSameDeptColleagues(state.user.id, ctx.dateISO);
+      populateSwapColleaguesSelect();
     } catch (err) {
       targetSel.innerHTML = '<option value="">Errore caricamento colleghi</option>';
     }
@@ -3593,7 +3618,7 @@ function bindEvents() {
     const ctx = state.swapTargetCtx;
     const targetId = $('swap-target').value;
     if (!ctx || !targetId) {
-      errEl.textContent = 'Seleziona un collega a cui proporre lo scambio.';
+      errEl.textContent = 'Seleziona un collega libero a cui proporre lo scambio.';
       errEl.classList.remove('hidden');
       return;
     }
@@ -3616,7 +3641,7 @@ function bindEvents() {
     });
   });
 
-  // Dipendente: Accetta / Rifiuta / Annulla scambio turno dal banner in alto
+  // Dipendente: Accetta (aggiorna subito calendario) / Rifiuta / Annulla scambio turno dal banner in alto
   $('emp-swap-list').addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-swap-action]');
     if (!btn) return;
@@ -3625,11 +3650,13 @@ function bindEvents() {
     await withLoading(btn, '...', async () => {
       try {
         await db.respondShiftSwap(swapId, action);
-        if (action === 'accept') showToast('Scambio accettato! Ora attende conferma del Capo.');
+        if (action === 'accept') showToast('Scambio confermato! Il calendario è stato aggiornato.');
         else if (action === 'reject') showToast('Scambio rifiutato.');
         else showToast('Richiesta di scambio annullata.');
-        await renderEmployeeWeek();
-        if (state.user.role === 'super') await renderPendingAlerts();
+        await Promise.all([renderEmployeeWeek(), renderTodayHero(true)]);
+        if (state.user.role === 'super') {
+          await Promise.all([renderPendingAlerts(), renderAdminSchedule()]);
+        }
       } catch (err) {
         showToast('Errore: ' + err.message);
       }
