@@ -1130,11 +1130,20 @@ async function renderEmployeeWeek() {
         </div>
       `;
     } else if (unav) {
-      const barredPills = [];
-      if (unav.lunch) barredPills.push('<span class="slot-pill slot-barred">☀️ Pranzo</span>');
-      if (unav.dinner) barredPills.push('<span class="slot-pill slot-barred">🌙 Cena</span>');
-      barredPills.push('<div class="week-unavail-hint">Tieni premuto: annulla</div>');
-      slotsHtml = `<div class="emp-week-slots">${barredPills.join('')}</div>`;
+      if (isUnavailFull) {
+        slotsHtml = `
+          <div class="emp-week-slots">
+            <div class="week-unavail-full-label">Indisponibile</div>
+            <div class="week-unavail-hint">Tieni premuto: annulla</div>
+          </div>
+        `;
+      } else {
+        const barredPills = [];
+        if (unav.lunch) barredPills.push('<span class="slot-pill slot-barred">☀️ Pranzo</span>');
+        if (unav.dinner) barredPills.push('<span class="slot-pill slot-barred">🌙 Cena</span>');
+        barredPills.push('<div class="week-unavail-hint">Tieni premuto: annulla</div>');
+        slotsHtml = `<div class="emp-week-slots">${barredPills.join('')}</div>`;
+      }
     }
 
     const dayCows = sc ? (cowByDate.get(iso) || []) : [];

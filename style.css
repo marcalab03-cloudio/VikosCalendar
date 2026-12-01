@@ -1165,6 +1165,13 @@ body {
   pointer-events: none;
 }
 
+.week-unavail-full-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #b91c1c;
+  margin-top: 2px;
+}
+
 .week-unavail-hint {
   font-size: 0.65rem;
   color: #b91c1c;
@@ -2677,7 +2684,11 @@ html.dark-theme .slot-pill.slot-barred::after {
   background: #ef4444;
 }
 
-html.dark-theme .week-unavail-hint {
+html.dark-theme .week-unavail-full-label {
+  color: #fecaca;
+}
+
+.week-unavail-hint {
   color: #fca5a5;
 }
 
