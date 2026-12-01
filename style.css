@@ -2087,14 +2087,18 @@ body {
   background: #166534;
 }
 
-/* Scheda "Oggi al Vikos" (Admin / Super) */
+/* Scheda "Oggi al Vikos" (Admin / Super) — Bacheca chiara e immediata */
 .today-overview-card {
-  border-left: 4px solid var(--primary);
-  background: linear-gradient(180deg, #ffffff 0%, #fdf7f8 100%);
-  padding: 14px 16px;
+  padding: 0;
+  overflow: hidden;
+  border: 1.5px solid var(--primary-soft-border);
+  background: var(--surface);
 }
 
 .today-overview-head {
+  background: linear-gradient(135deg, #681529 0%, #8f213d 100%);
+  color: #ffffff;
+  padding: 14px 16px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2102,30 +2106,156 @@ body {
   flex-wrap: wrap;
 }
 
+.today-overview-kicker {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+  opacity: 0.85;
+}
+
+.today-overview-date {
+  margin: 2px 0 0;
+  font-size: 1.22rem;
+  font-weight: 800;
+  text-transform: capitalize;
+  color: #ffffff;
+}
+
+.today-count-pill {
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #ffffff;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.today-toggle-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 0.84rem;
+}
+
+.today-notice-callout {
+  background: #fffbeb;
+  border-bottom: 1px solid #fcd34d;
+  color: #78350f;
+  padding: 10px 16px;
+  font-size: 0.9rem;
+}
+
 .today-overview-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 12px;
+  gap: 12px;
+  padding: 14px 16px 16px;
 }
 
 .today-slot-col {
-  background: #ffffff;
+  background: #faf8f9;
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px 12px;
-  font-size: 0.88rem;
+  border-top: 4px solid var(--primary);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.today-slot-col.today-slot-lunch {
+  border-top-color: #f59e0b;
+}
+
+.today-slot-col.today-slot-dinner {
+  border-top-color: #7a1c33;
+}
+
+.today-slot-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
 }
 
 .today-slot-title {
-  font-weight: 700;
-  color: var(--primary);
-  margin-bottom: 6px;
+  font-weight: 800;
+  font-size: 0.98rem;
+  letter-spacing: 0.5px;
+  color: var(--text);
 }
 
-.today-slot-line {
-  margin-top: 3px;
-  line-height: 1.4;
+.today-slot-badge {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.today-dept-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.today-dept-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.today-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.today-person-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 9px;
+  padding: 6px 10px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  border: 1px solid transparent;
+}
+
+.today-person-chip.chip-lunch {
+  background: #fef3c7;
+  color: #78350f;
+  border-color: #fcd34d;
+}
+
+.today-person-chip.chip-dinner {
+  background: #fce7ec;
+  color: #681529;
+  border-color: #e5b7c2;
+}
+
+.today-person-chip.is-draft {
+  border-style: dashed;
+  opacity: 0.85;
+}
+
+.today-person-time {
+  background: rgba(255, 255, 255, 0.72);
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.today-empty-txt {
+  font-size: 0.86rem;
+  color: var(--muted);
+  font-style: italic;
 }
 
 /* Box Indisponibilità della settimana (Admin / Super) */
@@ -2534,7 +2664,39 @@ html.dark-theme .adm-day-emp-row {
 }
 
 html.dark-theme .today-overview-card {
-  background: linear-gradient(180deg, #241c22 0%, #1c161b 100%);
+  background: var(--surface);
+  border-color: var(--primary-soft-border);
+}
+
+html.dark-theme .today-notice-callout {
+  background: #332510;
+  border-bottom-color: #b45309;
+  color: #fde68a;
+}
+
+html.dark-theme .today-slot-col.today-slot-lunch {
+  border-top-color: #f59e0b;
+}
+
+html.dark-theme .today-slot-col.today-slot-dinner {
+  border-top-color: #c93b5e;
+}
+
+html.dark-theme .today-person-chip.chip-lunch {
+  background: #3a2a12;
+  color: #fcd34d;
+  border-color: #a16207;
+}
+
+html.dark-theme .today-person-chip.chip-dinner {
+  background: #3e1b28;
+  color: #fda4af;
+  border-color: #7c2d48;
+}
+
+html.dark-theme .today-person-time {
+  background: rgba(0, 0, 0, 0.35);
+  color: #ffffff;
 }
 
 html.dark-theme .greek-meander-strip {

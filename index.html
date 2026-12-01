@@ -320,11 +320,15 @@
         <div id="adm-today-card" class="card today-overview-card no-print">
           <div class="today-overview-head">
             <div>
-              <strong id="adm-today-title">📍 Oggi al Vikos</strong>
-              <div id="adm-today-notice" class="muted small-text hidden"></div>
+              <div class="today-overview-kicker">OGGI AL VIKOS</div>
+              <h3 id="adm-today-title" class="today-overview-date">Oggi</h3>
             </div>
-            <button type="button" id="btn-today-toggle" class="btn btn-secondary btn-sm">Nascondi</button>
+            <div class="btn-row">
+              <span id="adm-today-count" class="today-count-pill">0 in turno</span>
+              <button type="button" id="btn-today-toggle" class="btn btn-ghost btn-sm today-toggle-btn">Nascondi</button>
+            </div>
           </div>
+          <div id="adm-today-notice" class="today-notice-callout hidden"></div>
           <div id="adm-today-grid" class="today-overview-grid"></div>
         </div>
 

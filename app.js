@@ -1605,10 +1605,17 @@ async function renderAdminSchedule() {
 }
 
 function renderAdminTodayOverview(todayISO, employees, todayScheduled, todayNoticeMsg) {
-  $('adm-today-title').textContent = `📍 Oggi al Vikos — ${formatDayLabel(todayISO)}`;
+  const [y, m, d] = todayISO.split('-').map(Number);
+  const fullDate = new Date(y, m - 1, d).toLocaleDateString('it-IT', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long'
+  });
+  $('adm-today-title').textContent = fullDate;
+
   const noticeEl = $('adm-today-notice');
   if (todayNoticeMsg) {
-    noticeEl.textContent = `📢 Avviso di oggi: ${todayNoticeMsg}`;
+    noticeEl.innerHTML = `<strong>📢 Avviso di oggi:</strong> ${escapeHtml(todayNoticeMsg)}`;
     noticeEl.classList.remove('hidden');
   } else {
     noticeEl.classList.add('hidden');
@@ -1619,33 +1626,72 @@ function renderAdminTodayOverview(todayISO, employees, todayScheduled, todayNoti
   const lunchSala = [];
   const dinnerCucina = [];
   const dinnerSala = [];
+  const uniqueWorking = new Set();
 
   for (const sc of todayScheduled) {
     const emp = empById.get(sc.user_id);
     if (!emp || !emp.is_active) continue;
-    const name = escapeHtml(formatShortPersonName(emp.full_name));
+    const name = formatShortPersonName(emp.full_name);
     if (sc.eff_lunch) {
-      const label = `${name} (${TU.formatTimeShort(sc.eff_lunch_start || '10:00')})`;
-      if (emp.department === 'cucina') lunchCucina.push(label);
-      else lunchSala.push(label);
+      uniqueWorking.add(emp.id);
+      const item = { name, time: TU.formatTimeShort(sc.eff_lunch_start || '10:00'), draft: Boolean(sc.is_draft) };
+      if (emp.department === 'cucina') lunchCucina.push(item);
+      else lunchSala.push(item);
     }
     if (sc.eff_dinner) {
-      const label = `${name} (${TU.formatTimeShort(sc.eff_dinner_start || '18:30')})`;
-      if (emp.department === 'cucina') dinnerCucina.push(label);
-      else dinnerSala.push(label);
+      uniqueWorking.add(emp.id);
+      const item = { name, time: TU.formatTimeShort(sc.eff_dinner_start || '18:30'), draft: Boolean(sc.is_draft) };
+      if (emp.department === 'cucina') dinnerCucina.push(item);
+      else dinnerSala.push(item);
     }
   }
 
+  const totalUnique = uniqueWorking.size;
+  $('adm-today-count').textContent = totalUnique === 1 ? '👥 1 persona oggi' : `👥 ${totalUnique} persone oggi`;
+
+  const byTimeThenName = (a, b) => a.time.localeCompare(b.time) || a.name.localeCompare(b.name, 'it');
+  const renderChips = (list, slotCls) => {
+    if (list.length === 0) return '<span class="today-empty-txt">Nessuno in turno</span>';
+    return list.sort(byTimeThenName).map((p) => `
+      <span class="today-person-chip ${slotCls}${p.draft ? ' is-draft' : ''}">
+        <span class="today-person-name">${escapeHtml(p.name)}</span>
+        <span class="today-person-time">${p.time}</span>
+      </span>
+    `).join('');
+  };
+
+  const lunchTot = lunchCucina.length + lunchSala.length;
+  const dinnerTot = dinnerCucina.length + dinnerSala.length;
+
   $('adm-today-grid').innerHTML = `
-    <div class="today-slot-col">
-      <div class="today-slot-title">☀️ Pranzo (${lunchCucina.length + lunchSala.length})</div>
-      <div class="today-slot-line"><strong>👨‍🍳 Cucina:</strong> ${lunchCucina.length ? lunchCucina.join(', ') : '<span class="muted">Nessuno</span>'}</div>
-      <div class="today-slot-line"><strong>🍽️ Sala:</strong> ${lunchSala.length ? lunchSala.join(', ') : '<span class="muted">Nessuno</span>'}</div>
+    <div class="today-slot-col today-slot-lunch">
+      <div class="today-slot-head">
+        <span class="today-slot-title">☀️ PRANZO</span>
+        <span class="today-slot-badge">${lunchTot} ${lunchTot === 1 ? 'persona' : 'persone'}</span>
+      </div>
+      <div class="today-dept-block">
+        <div class="today-dept-label">👨‍🍳 Cucina (${lunchCucina.length})</div>
+        <div class="today-chips-wrap">${renderChips(lunchCucina, 'chip-lunch')}</div>
+      </div>
+      <div class="today-dept-block">
+        <div class="today-dept-label">🍽️ Sala (${lunchSala.length})</div>
+        <div class="today-chips-wrap">${renderChips(lunchSala, 'chip-lunch')}</div>
+      </div>
     </div>
-    <div class="today-slot-col">
-      <div class="today-slot-title">🌙 Cena (${dinnerCucina.length + dinnerSala.length})</div>
-      <div class="today-slot-line"><strong>👨‍🍳 Cucina:</strong> ${dinnerCucina.length ? dinnerCucina.join(', ') : '<span class="muted">Nessuno</span>'}</div>
-      <div class="today-slot-line"><strong>🍽️ Sala:</strong> ${dinnerSala.length ? dinnerSala.join(', ') : '<span class="muted">Nessuno</span>'}</div>
+
+    <div class="today-slot-col today-slot-dinner">
+      <div class="today-slot-head">
+        <span class="today-slot-title">🌙 CENA</span>
+        <span class="today-slot-badge">${dinnerTot} ${dinnerTot === 1 ? 'persona' : 'persone'}</span>
+      </div>
+      <div class="today-dept-block">
+        <div class="today-dept-label">👨‍🍳 Cucina (${dinnerCucina.length})</div>
+        <div class="today-chips-wrap">${renderChips(dinnerCucina, 'chip-dinner')}</div>
+      </div>
+      <div class="today-dept-block">
+        <div class="today-dept-label">🍽️ Sala (${dinnerSala.length})</div>
+        <div class="today-chips-wrap">${renderChips(dinnerSala, 'chip-dinner')}</div>
+      </div>
     </div>
   `;
 }
