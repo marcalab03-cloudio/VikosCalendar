@@ -1256,15 +1256,31 @@ body {
 
 .leg-dot {
   display: inline-block;
-  width: 11px;
-  height: 11px;
+  width: 13px;
+  height: 13px;
   border-radius: 3px;
   border: 1.5px solid transparent;
+  flex-shrink: 0;
 }
 .leg-done { background: #dcfce7; border-color: #22c55e; }
 .leg-warn { background: #fef3c7; border-color: #f59e0b; }
 .leg-planned { background: #ffffff; border-color: var(--primary); }
-.leg-unavail { background: #fee2e2; border-color: #ef4444; }
+.leg-unavail {
+  position: relative;
+  overflow: hidden;
+  background: #fee2e2;
+  border-color: #dc2626;
+}
+.leg-unavail::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -3px;
+  right: -3px;
+  height: 2px;
+  background: #dc2626;
+  transform: translateY(-50%) rotate(-45deg);
+}
 .leg-off { background: #e5e7eb; border-color: #9ca3af; }
 
 .emp-week-day {
@@ -2908,6 +2924,13 @@ html.dark-theme .slot-notice {
 html.dark-theme .leg-planned {
   background: #241b22;
   border-color: var(--primary);
+}
+html.dark-theme .leg-unavail {
+  background: #3f1920;
+  border-color: #ef4444;
+}
+html.dark-theme .leg-unavail::after {
+  background: #ef4444;
 }
 html.dark-theme .leg-off {
   background: #2a2429;
