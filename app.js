@@ -28,6 +28,8 @@ const state = {
   shiftTarget: null, // { userId, workDate, rate, isAdminOverride, existingShift }
   detailEmp: null,
   detailShifts: [],
+  detailMissingSlots: [],
+  detailPendingCount: 0,
   detailBaseEuro: 0,
   detailTotalHours: 0,
   editEmpId: null,
@@ -2485,12 +2487,33 @@ async function refreshEmployeeDetailList() {
   const emp = state.detailEmp;
   if (!emp) return;
 
-  const [shifts, payment] = await Promise.all([
+  const { start, end } = TU.getMonthRange(state.admYear, state.admMonth);
+  const [shifts, payment, scheduled] = await Promise.all([
     db.getUserShifts(emp.id, state.admYear, state.admMonth),
-    db.getUserMonthPayment(emp.id, state.admYear, state.admMonth)
+    db.getUserMonthPayment(emp.id, state.admYear, state.admMonth),
+    db.getUserScheduledRange(emp.id, start, end)
   ]);
 
   state.detailShifts = shifts;
+  const shiftByDate = new Map(shifts.filter((s) => s.status !== 'rejected').map((s) => [s.work_date, s]));
+  state.detailPendingCount = shifts.filter((s) => s.status === 'pending_approval').length;
+  state.detailMissingSlots = [];
+  for (const sc of scheduled) {
+    if (!sc.lunch && !sc.dinner) continue;
+    const sh = shiftByDate.get(sc.work_date);
+    const missLunch = Boolean(sc.lunch && !(sh && sh.lunch_start && sh.lunch_end));
+    const missDinner = Boolean(sc.dinner && !(sh && sh.dinner_start && sh.dinner_end));
+    if (missLunch || missDinner) {
+      state.detailMissingSlots.push({
+        work_date: sc.work_date,
+        sched: sc,
+        existingShift: sh || null,
+        missLunch,
+        missDinner
+      });
+    }
+  }
+  state.detailMissingSlots.sort((a, b) => a.work_date.localeCompare(b.work_date));
   let totH = 0;
   let totEur = 0;
 
@@ -2579,10 +2602,51 @@ function updatePaymentNetPreview() {
     : `Da pagare: ${TU.formatEur(net)}`;
 
   const toggleBtn = $('btn-toggle-paid');
+  const warnEl = $('pay-block-warning');
+  const missing = state.detailMissingSlots || [];
+  const pendingCnt = state.detailPendingCount || 0;
+  const isBlocked = !paid && (missing.length > 0 || pendingCnt > 0);
+
+  if (isBlocked) {
+    const parts = [];
+    if (missing.length > 0) {
+      parts.push(`<strong>⚠️ Non puoi ancora saldare il mese:</strong> mancano le ore di <strong>${missing.length} ${missing.length === 1 ? 'turno assegnato' : 'turni assegnati'}</strong>.`);
+      const rows = missing.map((m) => {
+        const slotsTxt = m.missLunch && m.missDinner
+          ? '☀️ Pranzo + 🌙 Cena'
+          : m.missLunch ? '☀️ Pranzo' : '🌙 Cena';
+        return `
+          <div class="pay-missing-row">
+            <span><strong>${formatDayLabel(m.work_date)}</strong> — ${slotsTxt}</span>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-xs" data-pay-fill-date="${m.work_date}">⏱️ Inserisci ore</button>
+              <button type="button" class="btn btn-secondary btn-xs" data-pay-absent-date="${m.work_date}">🚫 Era assente</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+      parts.push(`<div class="pay-missing-list">${rows}</div>`);
+    }
+    if (pendingCnt > 0) {
+      parts.push(`<div>⏳ Ci sono anche <strong>${pendingCnt} ${pendingCnt === 1 ? 'turno straordinario' : 'turni straordinari'}</strong> in attesa di approvazione in cima alla schermata.</div>`);
+    }
+    warnEl.innerHTML = parts.join('');
+    warnEl.classList.remove('hidden');
+  } else {
+    warnEl.classList.add('hidden');
+    warnEl.innerHTML = '';
+  }
+
   if (paid) {
+    toggleBtn.disabled = false;
     toggleBtn.className = 'btn btn-danger btn-full btn-lg';
     toggleBtn.textContent = '↩️ Segna come DA PAGARE';
+  } else if (isBlocked) {
+    toggleBtn.disabled = true;
+    toggleBtn.className = 'btn btn-secondary btn-full btn-lg';
+    toggleBtn.textContent = '🚫 Completa prima tutti i turni del mese';
   } else {
+    toggleBtn.disabled = false;
     toggleBtn.className = 'btn btn-approve btn-full btn-lg';
     toggleBtn.textContent = '✅ SEGNA COME PAGATO';
   }
@@ -3826,6 +3890,55 @@ function bindEvents() {
   $('btn-toggle-paid').addEventListener('click', async () => {
     const nextPaid = !$('pay-is-paid').checked;
     await persistPaymentState(nextPaid, $('btn-toggle-paid'));
+  });
+
+  // Azioni rapide dentro l'avviso "turni mancanti" del pannello pagamenti (Inserisci ore / Era assente)
+  $('pay-block-warning').addEventListener('click', async (e) => {
+    const emp = state.detailEmp;
+    if (!emp) return;
+    const fillBtn = e.target.closest('[data-pay-fill-date]');
+    if (fillBtn) {
+      const dateISO = fillBtn.getAttribute('data-pay-fill-date');
+      const m = (state.detailMissingSlots || []).find((x) => x.work_date === dateISO);
+      openShiftModal({
+        userId: emp.id,
+        empName: emp.full_name,
+        workDate: dateISO,
+        rate: Number(m?.existingShift?.hourly_rate_snapshot || emp.hourly_rate || 0),
+        isAdminOverride: true,
+        scheduledHint: m?.sched || null,
+        existingShift: m?.existingShift || null
+      });
+      return;
+    }
+    const absentBtn = e.target.closest('[data-pay-absent-date]');
+    if (absentBtn) {
+      const dateISO = absentBtn.getAttribute('data-pay-absent-date');
+      const m = (state.detailMissingSlots || []).find((x) => x.work_date === dateISO);
+      if (!m) return;
+      if (!confirm(`Segnare ${emp.full_name} come assente per lo slot mancante di ${formatDayLabel(dateISO)} e rimuoverlo dal piano turni?`)) return;
+      await withLoading(absentBtn, '...', async () => {
+        try {
+          const keepLunch = Boolean(m.sched.lunch && !m.missLunch);
+          const keepDinner = Boolean(m.sched.dinner && !m.missDinner);
+          await db.setScheduledShift({
+            userId: emp.id,
+            workDate: dateISO,
+            lunch: keepLunch,
+            lunchStart: keepLunch ? m.sched.lunch_start : null,
+            dinner: keepDinner,
+            dinnerStart: keepDinner ? m.sched.dinner_start : null
+          });
+          await db.publishWeekSchedule(dateISO, dateISO);
+          db.logAuditEvent('Assenza registrata', `${emp.full_name} — ${formatDayLabel(dateISO)}`);
+          showToast('Turno rimosso (assenza segnata)!');
+          await refreshEmployeeDetailList();
+          await renderAdminSummary();
+        } catch (err) {
+          showToast('Errore: ' + err.message);
+        }
+      });
+    }
   });
 
   $('payment-form').addEventListener('submit', async (e) => {

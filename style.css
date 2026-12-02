@@ -3743,6 +3743,48 @@ html.dark-theme .ann-bar-fill { background: linear-gradient(180deg, #df5274 0%, 
 .pin-key:active { transform: scale(0.94); background: rgba(255, 255, 255, 0.32); }
 .pin-key-muted { font-size: 1.1rem; opacity: 0.85; }
 
+/* Avviso blocco pagamento se mancano turni da segnare */
+.pay-block-warning {
+  background: #fffbeb;
+  border: 1.5px solid #f59e0b;
+  color: #78350f;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 0.86rem;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pay-missing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pay-missing-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid #fcd34d;
+  border-radius: 9px;
+  padding: 7px 10px;
+}
+
+html.dark-theme .pay-block-warning {
+  background: #332510;
+  border-color: #b45309;
+  color: #fde68a;
+}
+
+html.dark-theme .pay-missing-row {
+  background: rgba(0, 0, 0, 0.25);
+  border-color: #92400e;
+}
+
 @media (max-width: 480px) {
   .pin-setup-row {
     grid-template-columns: 1fr 1fr;

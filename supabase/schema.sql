@@ -748,6 +748,66 @@ drop policy if exists "payments_admin_all" on public.monthly_payments;
 create policy "payments_admin_all" on public.monthly_payments
 for all using (public.is_admin()) with check (public.is_admin());
 
+-- Trigger: impedisce di segnare un mese come PAGATO se il dipendente ha ancora
+-- turni pianificati senza ore inserite o turni in attesa di approvazione.
+create or replace function public.before_payment_write()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_start date;
+  v_end date;
+  v_pending_cnt int;
+  v_missing_cnt int;
+begin
+  if not coalesce(new.is_paid, false) then
+    return new;
+  end if;
+
+  v_start := to_date(new.year_month || '-01', 'YYYY-MM-DD');
+  v_end := (v_start + interval '1 month - 1 day')::date;
+
+  select count(*) into v_pending_cnt
+  from public.shifts s
+  where s.user_id = new.user_id
+    and s.work_date >= v_start
+    and s.work_date <= v_end
+    and s.status = 'pending_approval';
+
+  if v_pending_cnt > 0 then
+    raise exception 'Impossibile saldare il mese: ci sono % turni ancora in attesa di approvazione.', v_pending_cnt;
+  end if;
+
+  select count(*) into v_missing_cnt
+  from public.scheduled_shifts sc
+  left join public.shifts s
+    on s.user_id = sc.user_id
+   and s.work_date = sc.work_date
+   and s.status <> 'rejected'
+  where sc.user_id = new.user_id
+    and sc.work_date >= v_start
+    and sc.work_date <= v_end
+    and sc.is_published = true
+    and (
+      (sc.lunch = true and (s.lunch_start is null or s.lunch_end is null))
+      or (sc.dinner = true and (s.dinner_start is null or s.dinner_end is null))
+    );
+
+  if v_missing_cnt > 0 then
+    raise exception 'Impossibile saldare il mese: mancano ancora le ore di % turni assegnati.', v_missing_cnt;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_before_payment_write on public.monthly_payments;
+create trigger trg_before_payment_write
+before insert or update on public.monthly_payments
+for each row execute function public.before_payment_write();
+
 -- ============================================================================
 -- 8. SCAMBIO TURNI TRA COLLEGHI (SHIFT SWAP AUTOMATICO + AVVISO AL CAPO)
 -- Flusso: Dipendente propone -> Collega accetta -> Calendario aggiornato subito

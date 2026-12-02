@@ -714,6 +714,30 @@ class DemoDataService {
     const db = this._load();
     db.payments = db.payments || [];
     const ym = window.TimeUtils.yearMonthKey(year, monthIndex);
+
+    // Blocco: non si può saldare il mese se il dipendente ha ancora turni pianificati senza ore o in attesa di approvazione
+    if (Boolean(isPaid)) {
+      const { start, end } = window.TimeUtils.getMonthRange(year, monthIndex);
+      const userShifts = (db.shifts || []).filter((s) => s.user_id === userId && s.work_date >= start && s.work_date <= end);
+      const pendingCnt = userShifts.filter((s) => s.status === 'pending_approval').length;
+      if (pendingCnt > 0) {
+        throw new Error(`Impossibile saldare il mese: ci sono ${pendingCnt} turni ancora in attesa di approvazione.`);
+      }
+      const shiftByDate = new Map(userShifts.filter((s) => s.status !== 'rejected').map((s) => [s.work_date, s]));
+      const schedList = (db.scheduled_shifts || []).filter(
+        (sc) => sc.user_id === userId && sc.work_date >= start && sc.work_date <= end && sc.is_published !== false && (sc.lunch || sc.dinner)
+      );
+      const missingDays = schedList.filter((sc) => {
+        const sh = shiftByDate.get(sc.work_date);
+        const missL = sc.lunch && !(sh && sh.lunch_start && sh.lunch_end);
+        const missD = sc.dinner && !(sh && sh.dinner_start && sh.dinner_end);
+        return missL || missD;
+      });
+      if (missingDays.length > 0) {
+        throw new Error(`Impossibile saldare il mese: mancano ancora le ore di ${missingDays.length} ${missingDays.length === 1 ? 'turno assegnato' : 'turni assegnati'}.`);
+      }
+    }
+
     let p = db.payments.find((x) => x.user_id === userId && x.year_month === ym);
     const nowIso = new Date().toISOString();
     if (!p) {
