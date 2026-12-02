@@ -49,6 +49,8 @@ const state = {
   restaurantSettings: {
     default_lunch_start: '10:00',
     default_dinner_start: '18:30',
+    sala_lunch_start: '12:00',
+    sala_dinner_start: '19:00',
     closed_slots: {}
   },
   pinBuffer: '',
@@ -135,8 +137,11 @@ function isRestaurantSlotClosed(dateISO, slot) {
   return Boolean(state.restaurantSettings?.closed_slots?.[wd]?.[slot]);
 }
 
-function getDefaultSlotStart(slot) {
+function getDefaultSlotStart(slot, dept = 'cucina') {
   const rs = state.restaurantSettings || {};
+  if (dept === 'sala') {
+    return slot === 'lunch' ? (rs.sala_lunch_start || '12:00') : (rs.sala_dinner_start || '19:00');
+  }
   return slot === 'lunch' ? (rs.default_lunch_start || '10:00') : (rs.default_dinner_start || '18:30');
 }
 
@@ -849,10 +854,10 @@ function drawCurrentHeroCard() {
   if (ctx.sched) {
     const pills = [];
     if (ctx.sched.lunch) {
-      pills.push(`<div class="hero-slot-pill">☀️ Pranzo dalle ${TU.formatTimeShort(ctx.sched.lunch_start || '10:00')}</div>`);
+      pills.push(`<div class="hero-slot-pill">☀️ Pranzo dalle ${TU.formatTimeShort(ctx.sched.lunch_start || getDefaultSlotStart('lunch', state.user?.department))}</div>`);
     }
     if (ctx.sched.dinner) {
-      pills.push(`<div class="hero-slot-pill">🌙 Cena dalle ${TU.formatTimeShort(ctx.sched.dinner_start || '18:30')}</div>`);
+      pills.push(`<div class="hero-slot-pill">🌙 Cena dalle ${TU.formatTimeShort(ctx.sched.dinner_start || getDefaultSlotStart('dinner', state.user?.department))}</div>`);
     }
     slotsEl.innerHTML = pills.join('');
   } else if (ctx.shift) {
@@ -1965,13 +1970,13 @@ function renderAdminTodayOverview(todayISO, employees, todayScheduled, todayNoti
     const name = formatShortPersonName(emp.full_name);
     if (sc.eff_lunch) {
       uniqueWorking.add(emp.id);
-      const item = { name, time: TU.formatTimeShort(sc.eff_lunch_start || '10:00'), draft: Boolean(sc.is_draft) };
+      const item = { name, time: TU.formatTimeShort(sc.eff_lunch_start || getDefaultSlotStart('lunch', emp.department)), draft: Boolean(sc.is_draft) };
       if (emp.department === 'cucina') lunchCucina.push(item);
       else lunchSala.push(item);
     }
     if (sc.eff_dinner) {
       uniqueWorking.add(emp.id);
-      const item = { name, time: TU.formatTimeShort(sc.eff_dinner_start || '18:30'), draft: Boolean(sc.is_draft) };
+      const item = { name, time: TU.formatTimeShort(sc.eff_dinner_start || getDefaultSlotStart('dinner', emp.department)), draft: Boolean(sc.is_draft) };
       if (emp.department === 'cucina') dinnerCucina.push(item);
       else dinnerSala.push(item);
     }
@@ -2053,12 +2058,12 @@ function renderDeptScheduleTable(containerId, statsId, deptKey, emps, days, sche
 
       if (sc.eff_lunch) {
         stat.shifts += 1;
-        const lt = TU.formatTimeShort(sc.eff_lunch_start || '10:00');
+        const lt = TU.formatTimeShort(sc.eff_lunch_start || getDefaultSlotStart('lunch', emp.department));
         lunchPills.push(`<span class="sched-pill sched-pill-lunch${draftCls}">${shortName} ${lt}</span>`);
       }
       if (sc.eff_dinner) {
         stat.shifts += 1;
-        const dtStr = TU.formatTimeShort(sc.eff_dinner_start || '18:30');
+        const dtStr = TU.formatTimeShort(sc.eff_dinner_start || getDefaultSlotStart('dinner', emp.department));
         dinnerPills.push(`<span class="sched-pill sched-pill-dinner${draftCls}">${shortName} ${dtStr}</span>`);
       }
     }
@@ -2147,8 +2152,8 @@ async function openSchedDayModal(dateISO, deptKey) {
     const sc = schedMap.get(emp.id);
     const lOn = Boolean(sc?.eff_lunch);
     const dOn = Boolean(sc?.eff_dinner);
-    const lStart = TU.formatTimeShort(sc?.eff_lunch_start || getDefaultSlotStart('lunch'));
-    const dStart = TU.formatTimeShort(sc?.eff_dinner_start || getDefaultSlotStart('dinner'));
+    const lStart = TU.formatTimeShort(sc?.eff_lunch_start || getDefaultSlotStart('lunch', emp.department));
+    const dStart = TU.formatTimeShort(sc?.eff_dinner_start || getDefaultSlotStart('dinner', emp.department));
 
     const lunchTimeSelect = lOn
       ? `<select class="sched-time-select" title="Orario inizio Pranzo"
@@ -3116,18 +3121,22 @@ function openShiftModal(target) {
     $('shift-modal-subtitle').textContent = 'Orario di inizio precompilato dal Capo (modificabile se sei entrato prima): scegli l\'orario di fine';
   }
 
+  const targetDept = target.department
+    || (target.isAdminOverride ? state.detailEmp?.department : state.user?.department)
+    || 'cucina';
+
   $('chk-lunch').checked = hasLunch;
   $('lunch-times').classList.toggle('hidden', !hasLunch);
   $('lunch-start').value = (s && s.lunch_start)
     ? TU.formatTimeShort(s.lunch_start)
-    : TU.formatTimeShort(hint?.lunch_start || '10:00');
+    : TU.formatTimeShort(hint?.lunch_start || getDefaultSlotStart('lunch', targetDept));
   syncEndSelectOptions('lunch', (s && s.lunch_end) ? TU.formatTimeShort(s.lunch_end) : null);
 
   $('chk-dinner').checked = hasDinner;
   $('dinner-times').classList.toggle('hidden', !hasDinner);
   $('dinner-start').value = (s && s.dinner_start)
     ? TU.formatTimeShort(s.dinner_start)
-    : TU.formatTimeShort(hint?.dinner_start || '18:30');
+    : TU.formatTimeShort(hint?.dinner_start || getDefaultSlotStart('dinner', targetDept));
   syncEndSelectOptions('dinner', (s && s.dinner_end) ? TU.formatTimeShort(s.dinner_end) : null);
 
   $('shift-notes').value = s?.notes || '';
@@ -4473,10 +4482,20 @@ function bindEvents() {
 
     if (isAdmin) {
       $('sel-admin-start-tab').value = localStorage.getItem('vikos_admin_start_tab') === 'schedule' ? 'schedule' : 'summary';
-      // Popola orari predefiniti e chiusure settimanali (Lun..Dom, Pranzo/Cena separati)
-      const rs = state.restaurantSettings || { default_lunch_start: '10:00', default_dinner_start: '18:30', closed_slots: {} };
-      $('rest-def-lunch').innerHTML = buildTimeOptions(10, 15).map((t) => `<option value="${t}" ${t === rs.default_lunch_start ? 'selected' : ''}>${t}</option>`).join('');
-      $('rest-def-dinner').innerHTML = buildTimeOptions(17, 22).map((t) => `<option value="${t}" ${t === rs.default_dinner_start ? 'selected' : ''}>${t}</option>`).join('');
+      // Popola orari predefiniti (Cucina + Sala) e chiusure settimanali (Lun..Dom, Pranzo/Cena separati)
+      const rs = state.restaurantSettings || {
+        default_lunch_start: '10:00',
+        default_dinner_start: '18:30',
+        sala_lunch_start: '12:00',
+        sala_dinner_start: '19:00',
+        closed_slots: {}
+      };
+      const lunchOpts = buildTimeOptions(10, 15);
+      const dinnerOpts = buildTimeOptions(17, 22);
+      $('rest-def-lunch').innerHTML = lunchOpts.map((t) => `<option value="${t}" ${t === rs.default_lunch_start ? 'selected' : ''}>${t}</option>`).join('');
+      $('rest-def-dinner').innerHTML = dinnerOpts.map((t) => `<option value="${t}" ${t === rs.default_dinner_start ? 'selected' : ''}>${t}</option>`).join('');
+      $('rest-sala-lunch').innerHTML = lunchOpts.map((t) => `<option value="${t}" ${t === (rs.sala_lunch_start || '12:00') ? 'selected' : ''}>${t}</option>`).join('');
+      $('rest-sala-dinner').innerHTML = dinnerOpts.map((t) => `<option value="${t}" ${t === (rs.sala_dinner_start || '19:00') ? 'selected' : ''}>${t}</option>`).join('');
       const fullWeekNames = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
       $('rest-closures-grid').innerHTML = fullWeekNames.map((dayName, idx) => {
         const cl = rs.closed_slots?.[String(idx)] || {};
@@ -4719,7 +4738,7 @@ function bindEvents() {
         const stamp = fmtIcsDt(startISO, '00:00');
         for (const sc of sched) {
           if (sc.lunch) {
-            const st = TU.formatTimeShort(sc.lunch_start || getDefaultSlotStart('lunch'));
+            const st = TU.formatTimeShort(sc.lunch_start || getDefaultSlotStart('lunch', state.user?.department));
             events.push([
               'BEGIN:VEVENT',
               `UID:vikos-lunch-${sc.work_date}-${state.user.id}@vikosturni`,
@@ -4733,7 +4752,7 @@ function bindEvents() {
             ].join('\r\n'));
           }
           if (sc.dinner) {
-            const st = TU.formatTimeShort(sc.dinner_start || getDefaultSlotStart('dinner'));
+            const st = TU.formatTimeShort(sc.dinner_start || getDefaultSlotStart('dinner', state.user?.department));
             events.push([
               'BEGIN:VEVENT',
               `UID:vikos-dinner-${sc.work_date}-${state.user.id}@vikosturni`,
@@ -4782,9 +4801,14 @@ function bindEvents() {
         state.restaurantSettings = await db.saveRestaurantSettings({
           default_lunch_start: $('rest-def-lunch').value,
           default_dinner_start: $('rest-def-dinner').value,
+          sala_lunch_start: $('rest-sala-lunch').value,
+          sala_dinner_start: $('rest-sala-dinner').value,
           closed_slots: closedSlots
         });
-        db.logAuditEvent('Orari ristorante aggiornati', `Pranzo ${$('rest-def-lunch').value} / Cena ${$('rest-def-dinner').value}`);
+        db.logAuditEvent(
+          'Orari ristorante aggiornati',
+          `Cucina ${$('rest-def-lunch').value}/${$('rest-def-dinner').value} • Sala ${$('rest-sala-lunch').value}/${$('rest-sala-dinner').value}`
+        );
         showToast('Orari e chiusure del Vikos salvati!');
         if (state.user?.role === 'admin' && state.activeAdminTab === 'schedule') {
           await renderAdminSchedule();

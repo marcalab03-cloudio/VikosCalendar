@@ -1228,15 +1228,19 @@ class DemoDataService {
     return {
       default_lunch_start: rs.default_lunch_start || '10:00',
       default_dinner_start: rs.default_dinner_start || '18:30',
+      sala_lunch_start: rs.sala_lunch_start || '12:00',
+      sala_dinner_start: rs.sala_dinner_start || '19:00',
       closed_slots: rs.closed_slots || {}
     };
   }
 
-  async saveRestaurantSettings({ default_lunch_start, default_dinner_start, closed_slots }) {
+  async saveRestaurantSettings({ default_lunch_start, default_dinner_start, sala_lunch_start, sala_dinner_start, closed_slots }) {
     const db = this._load();
     db.restaurant_settings = {
       default_lunch_start: default_lunch_start || '10:00',
       default_dinner_start: default_dinner_start || '18:30',
+      sala_lunch_start: sala_lunch_start || '12:00',
+      sala_dinner_start: sala_dinner_start || '19:00',
       closed_slots: closed_slots || {}
     };
     this._save(db);
@@ -1921,24 +1925,34 @@ class SupabaseDataService {
   async getRestaurantSettings() {
     const { data, error } = await this.client
       .from('restaurant_settings')
-      .select('default_lunch_start, default_dinner_start, closed_slots')
+      .select('default_lunch_start, default_dinner_start, sala_lunch_start, sala_dinner_start, closed_slots')
       .eq('id', 1)
       .maybeSingle();
     if (error || !data) {
-      return { default_lunch_start: '10:00', default_dinner_start: '18:30', closed_slots: {} };
+      return {
+        default_lunch_start: '10:00',
+        default_dinner_start: '18:30',
+        sala_lunch_start: '12:00',
+        sala_dinner_start: '19:00',
+        closed_slots: {}
+      };
     }
     return {
       default_lunch_start: data.default_lunch_start || '10:00',
       default_dinner_start: data.default_dinner_start || '18:30',
+      sala_lunch_start: data.sala_lunch_start || '12:00',
+      sala_dinner_start: data.sala_dinner_start || '19:00',
       closed_slots: data.closed_slots || {}
     };
   }
 
-  async saveRestaurantSettings({ default_lunch_start, default_dinner_start, closed_slots }) {
+  async saveRestaurantSettings({ default_lunch_start, default_dinner_start, sala_lunch_start, sala_dinner_start, closed_slots }) {
     const payload = {
       id: 1,
       default_lunch_start: default_lunch_start || '10:00',
       default_dinner_start: default_dinner_start || '18:30',
+      sala_lunch_start: sala_lunch_start || '12:00',
+      sala_dinner_start: sala_dinner_start || '19:00',
       closed_slots: closed_slots || {},
       updated_at: new Date().toISOString()
     };

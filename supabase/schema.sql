@@ -1210,9 +1210,14 @@ create table if not exists public.restaurant_settings (
   id int primary key default 1 check (id = 1),
   default_lunch_start text not null default '10:00',
   default_dinner_start text not null default '18:30',
+  sala_lunch_start text not null default '12:00',
+  sala_dinner_start text not null default '19:00',
   closed_slots jsonb not null default '{}'::jsonb,
   updated_at timestamptz not null default now()
 );
+
+alter table public.restaurant_settings add column if not exists sala_lunch_start text not null default '12:00';
+alter table public.restaurant_settings add column if not exists sala_dinner_start text not null default '19:00';
 
 insert into public.restaurant_settings (id) values (1) on conflict (id) do nothing;
 
