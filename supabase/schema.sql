@@ -12,8 +12,11 @@ create table if not exists public.profiles (
   department text not null default 'sala' check (department in ('cucina', 'sala', 'altro')),
   hourly_rate numeric(8,2) not null default 0.00 check (hourly_rate >= 0),
   is_active boolean not null default true,
+  weekly_unavail jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
+
+alter table public.profiles add column if not exists weekly_unavail jsonb not null default '{}'::jsonb;
 
 -- 2. TABELLA INVITI (per aggiungere nuovi camerieri/cuochi in 10 secondi)
 create table if not exists public.invites (
@@ -143,10 +146,11 @@ as $$
   );
 $$;
 
--- Restituisce solo nome/reparto dei dipendenti attivi per la pianificazione turni
+-- Restituisce solo nome/reparto/indisponibilità fisse dei dipendenti attivi per la pianificazione turni
 -- (così un dipendente "Super" può fare i turni SENZA vedere le paghe orarie dei colleghi!)
+drop function if exists public.get_schedulable_employees();
 create or replace function public.get_schedulable_employees()
-returns table (id uuid, full_name text, department text, is_active boolean)
+returns table (id uuid, full_name text, department text, is_active boolean, weekly_unavail jsonb)
 language plpgsql
 security definer
 stable
@@ -156,7 +160,7 @@ begin
     raise exception 'Non autorizzato';
   end if;
   return query
-    select p.id, p.full_name, p.department, p.is_active
+    select p.id, p.full_name, p.department, p.is_active, coalesce(p.weekly_unavail, '{}'::jsonb)
     from public.profiles p
     where p.role <> 'admin' and p.is_active = true
     order by p.full_name;
@@ -1265,5 +1269,22 @@ begin
   select full_name into v_name from public.profiles where id = auth.uid();
   insert into public.audit_logs (actor_id, actor_name, action, details)
   values (auth.uid(), coalesce(v_name, 'Utente'), left(trim(p_action), 80), left(trim(coalesce(p_details, '')), 240));
+end;
+$$;
+
+-- RPC sicura: ogni dipendente attivo può salvare solo le proprie indisponibilità fisse settimanali
+create or replace function public.set_my_weekly_unavail(p_weekly_unavail jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_active_user() then
+    raise exception 'Non autorizzato.';
+  end if;
+  update public.profiles
+  set weekly_unavail = coalesce(p_weekly_unavail, '{}'::jsonb)
+  where id = auth.uid();
 end;
 $$;

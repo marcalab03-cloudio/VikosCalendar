@@ -1616,6 +1616,12 @@ body {
   color: #7a1c33;
 }
 
+.sched-toggle.is-unavail-slot {
+  background: #fef2f2;
+  border: 1.5px dashed #dc2626;
+  color: #b91c1c;
+}
+
 .badge-pending { background: #fef3c7; color: #b45309; border: 1px solid #f59e0b; }
 .badge-rejected { background: var(--danger-bg); color: var(--danger); }
 .badge-super { background: #fef08a; color: #854d0e; border: 1px solid #eab308; }
@@ -2792,7 +2798,8 @@ html.dark-theme .sched-stat-chip.warn-zero-off {
 }
 
 html.dark-theme .badge-cucina,
-html.dark-theme .slot-unavail {
+html.dark-theme .slot-unavail,
+html.dark-theme .sched-toggle.is-unavail-slot {
   background: #3f1920;
   color: #fca5a5;
   border-color: #991b1b;

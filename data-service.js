@@ -354,6 +354,7 @@ class DemoDataService {
       localStorage.removeItem(this.SESSION_KEY);
       return null;
     }
+    profile.weekly_unavail = profile.weekly_unavail || {};
     return profile;
   }
 
@@ -364,6 +365,7 @@ class DemoDataService {
     if (!user) throw new Error('Account non trovato. Usa i pulsanti rapidi demo o registrati con un codice invito.');
     if (!user.is_active) throw new Error('Questo account è stato disattivato dal titolare.');
     localStorage.setItem(this.SESSION_KEY, user.id);
+    user.weekly_unavail = user.weekly_unavail || {};
     return user;
   }
 
@@ -621,7 +623,13 @@ class DemoDataService {
     return db.profiles
       .filter((p) => p.role !== 'admin' && p.is_active)
       .sort((a, b) => a.full_name.localeCompare(b.full_name))
-      .map(({ id, full_name, department, is_active }) => ({ id, full_name, department, is_active }));
+      .map(({ id, full_name, department, is_active, weekly_unavail }) => ({
+        id,
+        full_name,
+        department,
+        is_active,
+        weekly_unavail: weekly_unavail || {}
+      }));
   }
 
   async getMonthShiftsAll(year, monthIndex) {
@@ -1021,6 +1029,15 @@ class DemoDataService {
       });
     }
     this._save(db);
+  }
+
+  async setMyWeeklyUnavail(userId, weeklyUnavail) {
+    const db = this._load();
+    const me = (db.profiles || []).find((p) => p.id === userId);
+    if (!me) throw new Error('Profilo non trovato.');
+    me.weekly_unavail = weeklyUnavail || {};
+    this._save(db);
+    return me.weekly_unavail;
   }
 
   // --- Scambio turni tra colleghi (Demo: automatico all'accettazione + avviso al Capo) ---
@@ -1874,6 +1891,15 @@ class SupabaseDataService {
       }
       throw new Error(error.message);
     }
+  }
+
+  async setMyWeeklyUnavail(_userId, weeklyUnavail) {
+    const clean = weeklyUnavail || {};
+    const { error } = await this.client.rpc('set_my_weekly_unavail', {
+      p_weekly_unavail: clean
+    });
+    if (error) throw new Error(error.message);
+    return clean;
   }
 
   // --- Scambio turni tra colleghi (Supabase: automatico all'accettazione + avviso al Capo) ---

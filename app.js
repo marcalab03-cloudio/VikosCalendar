@@ -137,6 +137,29 @@ function isRestaurantSlotClosed(dateISO, slot) {
   return Boolean(state.restaurantSettings?.closed_slots?.[wd]?.[slot]);
 }
 
+function getEffectiveUnavailForDate(specificUnav, weeklyUnavailObj, dateISO) {
+  const wd = String(getWeekdayIndexMon0(dateISO));
+  const rec = weeklyUnavailObj?.[wd] || null;
+  const recLunch = Boolean(rec?.lunch) && !isRestaurantSlotClosed(dateISO, 'lunch');
+  const recDinner = Boolean(rec?.dinner) && !isRestaurantSlotClosed(dateISO, 'dinner');
+  const specLunch = Boolean(specificUnav?.lunch);
+  const specDinner = Boolean(specificUnav?.dinner);
+  const lunch = specLunch || recLunch;
+  const dinner = specDinner || recDinner;
+  if (!lunch && !dinner) return null;
+  return {
+    lunch,
+    dinner,
+    reason: specificUnav?.reason || '',
+    hasSpecific: Boolean(specLunch || specDinner),
+    hasRecurring: Boolean(recLunch || recDinner),
+    recLunch,
+    recDinner,
+    specLunch,
+    specDinner
+  };
+}
+
 function getDefaultSlotStart(slot, dept = 'cucina') {
   const rs = state.restaurantSettings || {};
   if (dept === 'sala') {
@@ -770,13 +793,16 @@ async function renderTodayHero(keepIndex = false) {
     const sh = shiftMap.get(iso) || null;
     const dayNotice = sc && noticeMap.get(iso) ? { work_date: iso, message: noticeMap.get(iso) } : null;
     const coworkers = sc ? (cowByDate.get(iso) || []) : [];
+    const specUnav = unavailMap.get(iso) || null;
+    const effUnav = iso > todayISO ? getEffectiveUnavailForDate(specUnav, state.user?.weekly_unavail, iso) : specUnav;
     return {
       dateISO: iso,
       sched: sc,
       shift: sh,
       dayNotice,
       coworkers,
-      unavail: unavailMap.get(iso) || null,
+      unavail: specUnav,
+      effUnavail: effUnav,
       isMonthPaid: paidMonths.has(iso.slice(0, 7)),
       weekNotices: relevantWeekNotices
     };
@@ -869,6 +895,11 @@ function drawCurrentHeroCard() {
       pills.push(`<div class="hero-slot-pill">🌙 Cena ${TU.formatTimeShort(ctx.shift.dinner_start)}–${TU.formatTimeShort(ctx.shift.dinner_end)}</div>`);
     }
     slotsEl.innerHTML = pills.join('');
+  } else if (ctx.effUnavail && ctx.dateISO > todayISO) {
+    const u = ctx.effUnavail;
+    const slotTxt = u.lunch && u.dinner ? 'Tutto il giorno' : u.lunch ? 'Pranzo' : 'Cena';
+    const recSuffix = u.hasRecurring && !u.hasSpecific ? ' • 🔁 Fisso settimanale' : '';
+    slotsEl.innerHTML = `<div class="hero-slot-pill">🚫 Indisponibile (${slotTxt}${recSuffix})</div>`;
   } else {
     slotsEl.innerHTML = '<div class="hero-slot-pill">🎉 Nessun turno in programma</div>';
   }
@@ -911,15 +942,19 @@ function drawCurrentHeroCard() {
     const dinnerBlocked = hasDinner || dinnerClosed;
     const hasFreeSlot = !lunchBlocked || !dinnerBlocked;
 
+    const effU = ctx.effUnavail;
+    const effL = Boolean(effU?.lunch) && !hasLunch;
+    const effD = Boolean(effU?.dinner) && !hasDinner;
+    const hasEffUnav = effL || effD;
+
     // Indisponibilità consentita SOLO sugli slot aperti e non ancora assegnati
-    if (hasFreeSlot || ctx.unavail) {
+    if (hasFreeSlot || ctx.unavail || hasEffUnav) {
       unavailBtn.classList.remove('hidden');
-      if (ctx.unavail) {
-        const slotTxt = ctx.unavail.lunch && ctx.unavail.dinner
-          ? 'tutto il giorno'
-          : ctx.unavail.lunch ? 'Pranzo' : 'Cena';
+      if (hasEffUnav) {
+        const slotTxt = effL && effD ? 'tutto il giorno' : effL ? 'Pranzo' : 'Cena';
+        const recTag = effU?.hasRecurring && !effU?.hasSpecific ? ' 🔁 fisso' : '';
         unavailBtn.classList.add('is-marked');
-        unavailBtn.textContent = `🚫 Indisponibile (${slotTxt}) — modifica`;
+        unavailBtn.textContent = `🚫 Indisponibile (${slotTxt}${recTag}) — modifica`;
       } else {
         unavailBtn.classList.remove('is-marked');
         if (lunchBlocked && !dinnerBlocked) unavailBtn.textContent = '🚫 Segnala indisponibilità per Cena';
@@ -1063,25 +1098,28 @@ function openTodayUnavailModal() {
   }
   state.unavailTargetDate = ctx.dateISO;
   const u = ctx.unavail;
+  const effU = ctx.effUnavail;
   $('unavail-modal-title').textContent = `🚫 Indisponibilità — ${formatDayLabel(ctx.dateISO)}`;
 
   const chkL = $('unavail-lunch');
   const chkD = $('unavail-dinner');
   chkL.disabled = lunchBlocked;
   chkD.disabled = dinnerBlocked;
-  chkL.checked = lunchBlocked ? false : (u ? Boolean(u.lunch) : true);
-  chkD.checked = dinnerBlocked ? false : (u ? Boolean(u.dinner) : true);
+  chkL.checked = lunchBlocked ? false : (u ? Boolean(u.lunch) : (effU ? Boolean(effU.recLunch) : true));
+  chkD.checked = dinnerBlocked ? false : (u ? Boolean(u.dinner) : (effU ? Boolean(effU.recDinner) : true));
 
+  const recLHint = effU?.recLunch ? ' <span class="muted small-text">(🔁 fisso in Impostazioni)</span>' : '';
+  const recDHint = effU?.recDinner ? ' <span class="muted small-text">(🔁 fisso in Impostazioni)</span>' : '';
   $('unavail-lunch-label').innerHTML = hasLunch
     ? '<span class="muted">☀️ Pranzo (già in turno — usa Scambio turno)</span>'
     : lunchClosed
       ? '<span class="muted">☀️ Pranzo (🚪 Locale chiuso)</span>'
-      : '<strong>☀️ Non posso a Pranzo</strong>';
+      : `<strong>☀️ Non posso a Pranzo</strong>${recLHint}`;
   $('unavail-dinner-label').innerHTML = hasDinner
     ? '<span class="muted">🌙 Cena (già in turno — usa Scambio turno)</span>'
     : dinnerClosed
       ? '<span class="muted">🌙 Cena (🚪 Locale chiuso)</span>'
-      : '<strong>🌙 Non posso a Cena</strong>';
+      : `<strong>🌙 Non posso a Cena</strong>${recDHint}`;
 
   $('unavail-reason').value = u?.reason || '';
   $('btn-remove-unavail').classList.toggle('hidden', !u);
@@ -1231,7 +1269,12 @@ async function renderEmployeeWeek() {
   for (const iso of days) {
     const sc = schedMap.get(iso);
     const sh = shiftMap.get(iso);
-    const unav = unavailMap.get(iso);
+    const specificUnav = unavailMap.get(iso) || null;
+    const unav = iso > todayISO ? getEffectiveUnavailForDate(specificUnav, state.user?.weekly_unavail, iso) : specificUnav;
+    const unavL = Boolean(unav?.lunch) && !sc?.lunch;
+    const unavD = Boolean(unav?.dinner) && !sc?.dinner;
+    const hasUnav = unavL || unavD;
+    const isPureRecurring = hasUnav && !specificUnav;
     const hasActiveSwap = activeSwapDates.has(iso);
     const noticeMsg = sc ? noticeMap.get(iso) : null; // visibile SOLO se lavora quel giorno!
     if (noticeMsg) visibleNotices.push({ iso, msg: noticeMsg });
@@ -1242,9 +1285,12 @@ async function renderEmployeeWeek() {
 
     const needsHours = Boolean(sc && !sh && iso < todayISO);
     const hoursDone = Boolean(sh && iso <= todayISO);
-    const isOff = !sc && !sh && !unav;
-    const isUnavailOnly = !sc && !sh && Boolean(unav);
-    const isUnavailFull = isUnavailOnly && Boolean(unav.lunch && unav.dinner);
+    const isOff = !sc && !sh && !hasUnav;
+    const isUnavailOnly = !sc && !sh && hasUnav;
+    const isUnavailFull = isUnavailOnly && unavL && unavD;
+    const unavHintHtml = isPureRecurring
+      ? '<div class="week-unavail-hint">🔁 Fisso settimanale</div>'
+      : '<div class="week-unavail-hint">Tieni premuto: annulla</div>';
 
     const stateClass = hoursDone
       ? 'hours-done'
@@ -1265,13 +1311,13 @@ async function renderEmployeeWeek() {
       if (sc.lunch) {
         const lt = sc.lunch_start ? ` ${TU.formatTimeShort(sc.lunch_start)}` : '';
         pills.push(`<span class="slot-pill slot-lunch">☀️${lt || ' Pranzo'}</span>`);
-      } else if (unav?.lunch) {
+      } else if (unavL) {
         pills.push('<span class="slot-pill slot-barred">☀️ Pranzo</span>');
       }
       if (sc.dinner) {
         const dtStr = sc.dinner_start ? ` ${TU.formatTimeShort(sc.dinner_start)}` : '';
         pills.push(`<span class="slot-pill slot-dinner">🌙${dtStr || ' Cena'}</span>`);
-      } else if (unav?.dinner) {
+      } else if (unavD) {
         pills.push('<span class="slot-pill slot-barred">🌙 Cena</span>');
       }
       if (sh) {
@@ -1286,8 +1332,8 @@ async function renderEmployeeWeek() {
       if (noticeMsg) {
         pills.push('<span class="slot-pill slot-notice">📢 Avviso</span>');
       }
-      if (unav && (unav.lunch || unav.dinner)) {
-        pills.push('<div class="week-unavail-hint">Tieni premuto: annulla</div>');
+      if (hasUnav) {
+        pills.push(unavHintHtml);
       }
       slotsHtml = `<div class="emp-week-slots">${pills.join('')}</div>`;
     } else if (sh) {
@@ -1299,19 +1345,19 @@ async function renderEmployeeWeek() {
           <span class="slot-pill slot-dinner">${h} h</span>
         </div>
       `;
-    } else if (unav) {
+    } else if (hasUnav) {
       if (isUnavailFull) {
         slotsHtml = `
           <div class="emp-week-slots">
             <div class="week-unavail-full-label">Indisponibile</div>
-            <div class="week-unavail-hint">Tieni premuto: annulla</div>
+            ${unavHintHtml}
           </div>
         `;
       } else {
         const barredPills = [];
-        if (unav.lunch) barredPills.push('<span class="slot-pill slot-barred">☀️ Pranzo</span>');
-        if (unav.dinner) barredPills.push('<span class="slot-pill slot-barred">🌙 Cena</span>');
-        barredPills.push('<div class="week-unavail-hint">Tieni premuto: annulla</div>');
+        if (unavL) barredPills.push('<span class="slot-pill slot-barred">☀️ Pranzo</span>');
+        if (unavD) barredPills.push('<span class="slot-pill slot-barred">🌙 Cena</span>');
+        barredPills.push(unavHintHtml);
         slotsHtml = `<div class="emp-week-slots">${barredPills.join('')}</div>`;
       }
     }
@@ -1332,8 +1378,10 @@ async function renderEmployeeWeek() {
 
     // Cliccando apre il giorno nella Hero Card; tenendo premuto su un'indisponibilità chiede conferma per annullarla
     cell.style.cursor = 'pointer';
-    cell.title = unav
-      ? 'Tocca per aprire in alto • Tieni premuto per annullare l\'indisponibilità'
+    cell.title = hasUnav
+      ? (isPureRecurring
+        ? 'Indisponibilità fissa settimanale (modificabile in ☰ → Impostazioni)'
+        : 'Tocca per aprire in alto • Tieni premuto per annullare l\'indisponibilità')
       : 'Tocca per vedere questo giorno nella scheda in alto';
 
     let lpTimer = null;
@@ -1341,10 +1389,14 @@ async function renderEmployeeWeek() {
     let lpStartX = 0;
     let lpStartY = 0;
 
-    if (unav && iso > todayISO) {
+    if (hasUnav && iso > todayISO) {
       const triggerCancelUnavail = async () => {
         didLongPress = true;
         if (navigator.vibrate) navigator.vibrate(25);
+        if (!specificUnav) {
+          showToast('Indisponibilità fissa settimanale: modificala in ☰ → Impostazioni.');
+          return;
+        }
         if (!confirm(`Vuoi annullare la tua indisponibilità per ${formatDayLabel(iso)}?`)) return;
         try {
           await db.setUnavailability({
@@ -1890,11 +1942,22 @@ async function renderAdminSchedule() {
   const todayNoticeMsg = todayInWeek ? (noticeMap.get(todayISO) || '') : (todayNoticeExtra?.[0]?.message || '');
   renderAdminTodayOverview(todayISO, employees, todaySched, todayNoticeMsg);
 
-  // 2) Box riepilogo compatto Indisponibilità della settimana
+  // 2) Box riepilogo compatto Indisponibilità della settimana (specifiche + fisse settimanali)
   const unavBox = $('sched-week-unavails');
-  const activeUnav = (weekUnavails || [])
-    .filter((u) => empById.has(u.user_id) && (u.lunch || u.dinner))
-    .sort((a, b) => a.work_date.localeCompare(b.work_date));
+  const specUnavByKey = new Map();
+  for (const u of (weekUnavails || [])) {
+    if (u.lunch || u.dinner) specUnavByKey.set(`${u.user_id}_${u.work_date}`, u);
+  }
+  const activeUnav = [];
+  for (const iso of days) {
+    for (const emp of employees) {
+      if (!emp.is_active) continue;
+      const eff = getEffectiveUnavailForDate(specUnavByKey.get(`${emp.id}_${iso}`), emp.weekly_unavail, iso);
+      if (eff) {
+        activeUnav.push({ user_id: emp.id, work_date: iso, ...eff });
+      }
+    }
+  }
   if (activeUnav.length === 0) {
     unavBox.classList.add('hidden');
     unavBox.innerHTML = '';
@@ -1902,10 +1965,11 @@ async function renderAdminSchedule() {
     const pills = activeUnav.map((u) => {
       const emp = empById.get(u.user_id);
       const slotTxt = u.lunch && u.dinner ? 'tutto il giorno' : u.lunch ? 'Pranzo' : 'Cena';
+      const recTag = u.hasRecurring ? ' 🔁' : '';
       const reasonTxt = u.reason ? ` — ${escapeHtml(u.reason)}` : '';
-      return `<span class="week-unavail-pill">${escapeHtml(formatShortPersonName(emp.full_name))}: ${formatDayLabel(u.work_date)} (${slotTxt})${reasonTxt}</span>`;
+      return `<span class="week-unavail-pill">${escapeHtml(formatShortPersonName(emp.full_name))}: ${formatDayLabel(u.work_date)} (${slotTxt}${recTag})${reasonTxt}</span>`;
     }).join('');
-    unavBox.innerHTML = `<strong>🚫 Indisponibilità segnalate questa settimana (${activeUnav.length}):</strong><div class="week-unavails-pills">${pills}</div>`;
+    unavBox.innerHTML = `<strong>🚫 Indisponibilità questa settimana (${activeUnav.length}):</strong><div class="week-unavails-pills">${pills}</div>`;
     unavBox.classList.remove('hidden');
   }
 
@@ -2171,13 +2235,19 @@ async function openSchedDayModal(dateISO, deptKey) {
          </select>`
       : '';
 
-    const unav = unavailMap.get(emp.id);
+    const unav = getEffectiveUnavailForDate(unavailMap.get(emp.id), emp.weekly_unavail, dateISO);
     let unavBadge = '';
     if (unav) {
       const slotDesc = unav.lunch && unav.dinner ? 'Tutto il giorno' : unav.lunch ? 'Pranzo' : 'Cena';
+      const recTag = unav.hasRecurring ? ' 🔁 Fisso' : '';
       const reasonTxt = unav.reason ? ` — ${escapeHtml(unav.reason)}` : '';
-      unavBadge = `<div style="margin-top:3px;"><span class="badge badge-rejected">🚫 Indisponibile (${slotDesc}${reasonTxt})</span></div>`;
+      unavBadge = `<div style="margin-top:3px;"><span class="badge badge-rejected">🚫 Indisponibile (${slotDesc}${recTag}${reasonTxt})</span></div>`;
     }
+
+    const lunchUnavWarn = Boolean(unav?.lunch) && !lOn;
+    const dinnerUnavWarn = Boolean(unav?.dinner) && !dOn;
+    const lunchWarnDesc = unav?.recLunch && !unav?.specLunch ? 'indisponibilità fissa settimanale' : (unav?.reason || 'indisponibilità segnalata');
+    const dinnerWarnDesc = unav?.recDinner && !unav?.specDinner ? 'indisponibilità fissa settimanale' : (unav?.reason || 'indisponibilità segnalata');
 
     return `
       <div class="sched-emp-row">
@@ -2187,15 +2257,17 @@ async function openSchedDayModal(dateISO, deptKey) {
         </div>
         <div class="sched-toggle-group">
           <span class="sched-slot-wrap">
-            <button type="button" class="sched-toggle ${lOn ? 'active-lunch' : ''}"
+            <button type="button" class="sched-toggle ${lOn ? 'active-lunch' : (lunchUnavWarn ? 'is-unavail-slot' : '')}"
               data-sched-uid="${emp.id}" data-sched-date="${dateISO}" data-sched-slot="lunch"
-              data-lunch="${lOn}" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">☀️ Pranzo</button>
+              data-lunch="${lOn}" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}"
+              ${lunchUnavWarn ? `data-unavail-warn="true" data-emp-name="${escapeHtml(emp.full_name)}" data-unavail-desc="${escapeHtml(lunchWarnDesc)}"` : ''}>${lunchUnavWarn ? '🚫 ' : ''}☀️ Pranzo</button>
             ${lunchTimeSelect}
           </span>
           <span class="sched-slot-wrap">
-            <button type="button" class="sched-toggle ${dOn ? 'active-dinner' : ''}"
+            <button type="button" class="sched-toggle ${dOn ? 'active-dinner' : (dinnerUnavWarn ? 'is-unavail-slot' : '')}"
               data-sched-uid="${emp.id}" data-sched-date="${dateISO}" data-sched-slot="dinner"
-              data-lunch="${lOn}" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}">🌙 Cena</button>
+              data-lunch="${lOn}" data-dinner="${dOn}" data-lunch-start="${lStart}" data-dinner-start="${dStart}"
+              ${dinnerUnavWarn ? `data-unavail-warn="true" data-emp-name="${escapeHtml(emp.full_name)}" data-unavail-desc="${escapeHtml(dinnerWarnDesc)}"` : ''}>${dinnerUnavWarn ? '🚫 ' : ''}🌙 Cena</button>
             ${dinnerTimeSelect}
           </span>
         </div>
@@ -3784,6 +3856,15 @@ function bindEvents() {
     let dinner = btn.getAttribute('data-dinner') === 'true';
     const lunchStart = btn.getAttribute('data-lunch-start') || '10:00';
     const dinnerStart = btn.getAttribute('data-dinner-start') || '18:30';
+    const turningOn = (slot === 'lunch' && !lunch) || (slot === 'dinner' && !dinner);
+    if (turningOn && btn.getAttribute('data-unavail-warn') === 'true') {
+      const empName = btn.getAttribute('data-emp-name') || 'Questo dipendente';
+      const warnDesc = btn.getAttribute('data-unavail-desc') || 'indisponibilità';
+      const slotLabel = slot === 'lunch' ? 'Pranzo' : 'Cena';
+      if (!confirm(`⚠️ ATTENZIONE: ${empName} ha segnato di NON essere disponibile per ${slotLabel} (${warnDesc}).\n\nVuoi inserirlo/a comunque in turno?`)) {
+        return;
+      }
+    }
     if (slot === 'lunch') lunch = !lunch;
     if (slot === 'dinner') dinner = !dinner;
     try {
@@ -4475,10 +4556,31 @@ function bindEvents() {
 
     const isAdmin = u.role === 'admin';
     const isSuper = u.role === 'super';
+    $('weekly-unavail-form').classList.toggle('hidden', isAdmin);
     $('prof-emp-calendar-box').classList.toggle('hidden', isAdmin);
     $('prof-admin-start-box').classList.toggle('hidden', !isAdmin);
     $('prof-super-start-box').classList.toggle('hidden', !isSuper);
     $('restaurant-settings-form').classList.toggle('hidden', !isAdmin);
+
+    const fullWeekNames = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
+    if (!isAdmin) {
+      const wu = u.weekly_unavail || {};
+      const clSlots = state.restaurantSettings?.closed_slots || {};
+      $('emp-weekly-unavail-grid').innerHTML = fullWeekNames.map((dayName, idx) => {
+        const dayU = wu[String(idx)] || {};
+        const lClosed = Boolean(clSlots[String(idx)]?.lunch);
+        const dClosed = Boolean(clSlots[String(idx)]?.dinner);
+        return `
+          <div class="closure-row">
+            <span class="closure-day-name">${dayName}</span>
+            <div class="closure-checks">
+              <label><input type="checkbox" data-wunav-day="${idx}" data-wunav-slot="lunch" ${dayU.lunch ? 'checked' : ''} /> ☀️ Pranzo${lClosed ? ' <span class="muted small-text">(chiuso)</span>' : ''}</label>
+              <label><input type="checkbox" data-wunav-day="${idx}" data-wunav-slot="dinner" ${dayU.dinner ? 'checked' : ''} /> 🌙 Cena${dClosed ? ' <span class="muted small-text">(chiuso)</span>' : ''}</label>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
 
     if (isAdmin) {
       $('sel-admin-start-tab').value = localStorage.getItem('vikos_admin_start_tab') === 'schedule' ? 'schedule' : 'summary';
@@ -4496,7 +4598,6 @@ function bindEvents() {
       $('rest-def-dinner').innerHTML = dinnerOpts.map((t) => `<option value="${t}" ${t === rs.default_dinner_start ? 'selected' : ''}>${t}</option>`).join('');
       $('rest-sala-lunch').innerHTML = lunchOpts.map((t) => `<option value="${t}" ${t === (rs.sala_lunch_start || '12:00') ? 'selected' : ''}>${t}</option>`).join('');
       $('rest-sala-dinner').innerHTML = dinnerOpts.map((t) => `<option value="${t}" ${t === (rs.sala_dinner_start || '19:00') ? 'selected' : ''}>${t}</option>`).join('');
-      const fullWeekNames = ['Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato', 'Domenica'];
       $('rest-closures-grid').innerHTML = fullWeekNames.map((dayName, idx) => {
         const cl = rs.closed_slots?.[String(idx)] || {};
         return `
@@ -4782,6 +4883,35 @@ function bindEvents() {
         showToast(`${events.length} turni esportati! Apri il file per aggiungerli al calendario.`);
       } catch (err) {
         showToast('Errore export calendario: ' + err.message);
+      }
+    });
+  });
+
+  // Dipendente / Super: salva indisponibilità fisse settimanali
+  $('weekly-unavail-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!state.user) return;
+    const weeklyUnavail = {};
+    document.querySelectorAll('[data-wunav-day]').forEach((cb) => {
+      const day = cb.getAttribute('data-wunav-day');
+      const slot = cb.getAttribute('data-wunav-slot');
+      if (!weeklyUnavail[day]) weeklyUnavail[day] = { lunch: false, dinner: false };
+      weeklyUnavail[day][slot] = cb.checked;
+    });
+    // Rimuove giorni completamente vuoti per mantenere il JSON pulito
+    Object.keys(weeklyUnavail).forEach((k) => {
+      if (!weeklyUnavail[k].lunch && !weeklyUnavail[k].dinner) delete weeklyUnavail[k];
+    });
+    await withLoading($('btn-save-weekly-unavail'), 'Salvataggio...', async () => {
+      try {
+        const saved = await db.setMyWeeklyUnavail(state.user.id, weeklyUnavail);
+        state.user.weekly_unavail = saved;
+        showToast('Indisponibilità fisse salvate! Il Capo le vedrà ogni settimana.');
+        const tasks = [renderTodayHero(true), renderEmployeeWeek()];
+        if (state.user.role === 'super') tasks.push(renderAdminSchedule());
+        await Promise.all(tasks);
+      } catch (err) {
+        showToast('Errore salvataggio: ' + err.message);
       }
     });
   });
