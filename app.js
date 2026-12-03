@@ -5334,22 +5334,15 @@ function bindEvents() {
       return;
     }
 
-    const free = [];
-    const busy = [];
-    for (const c of colleagues) {
-      const isBusy = (moveLunch && c.busy_lunch) || (moveDinner && c.busy_dinner);
-      if (isBusy) busy.push(c);
-      else free.push(c);
-    }
+    const free = colleagues.filter((c) => !((moveLunch && c.busy_lunch) || (moveDinner && c.busy_dinner)));
 
-    const opts = [];
-    for (const c of free) {
-      opts.push(`<option value="${c.id}" data-col-name="${escapeHtml(c.full_name)}">${escapeHtml(c.full_name)} (libero quel giorno)</option>`);
+    if (free.length === 0) {
+      targetSel.innerHTML = '<option value="">Nessun collega libero nel tuo reparto per questo turno</option>';
+    } else {
+      targetSel.innerHTML = free
+        .map((c) => `<option value="${c.id}" data-col-name="${escapeHtml(c.full_name)}">${escapeHtml(c.full_name)}</option>`)
+        .join('');
     }
-    for (const c of busy) {
-      opts.push(`<option value="${c.id}" data-col-name="${escapeHtml(c.full_name)}">${escapeHtml(c.full_name)} — già in turno (scambio orario stesso giorno)</option>`);
-    }
-    targetSel.innerHTML = opts.join('');
     loadColleagueCounterShifts();
   }
 
