@@ -636,6 +636,40 @@ body {
   text-transform: capitalize;
 }
 
+/* Intestazione compatta di scheda (orientamento immediato dopo lo swipe) */
+.page-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.stack-lg > .page-section-head,
+.container > .page-section-head {
+  margin-bottom: -4px;
+}
+
+.page-section-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.65px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-soft-border);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+html.dark-theme .page-section-eyebrow {
+  color: #fda4af;
+  background: #361824;
+  border-color: #6b2b42;
+}
+
 /* KPI Grid */
 .kpi-grid {
   display: grid;
@@ -4024,14 +4058,50 @@ html.dark-theme .pay-missing-row {
 
 /* Responsive */
 @media (max-width: 680px) {
+  /* Stile 7shifts: fascia KPI compatta (Highlight orizzontale in cima + 2 box affiancati sotto) */
   .kpi-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+  .kpi-card {
+    padding: 9px 11px;
+  }
+  .kpi-label {
+    font-size: 0.72rem;
+    margin-bottom: 2px;
+  }
+  .kpi-value {
+    font-size: 1.08rem;
+  }
+  .kpi-sub {
+    font-size: 0.7rem;
+  }
+  .kpi-card.highlight {
+    grid-column: 1 / -1;
+    order: -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    padding: 11px 14px;
+  }
+  .kpi-card.highlight .kpi-label {
+    margin-bottom: 0;
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  .kpi-card.highlight .kpi-value {
+    font-size: 1.32rem;
+  }
+  .kpi-card.highlight .kpi-sub {
+    width: 100%;
+    text-align: right;
+    color: rgba(255, 255, 255, 0.85);
+    margin-top: 1px;
   }
   .inline-form {
     grid-template-columns: 1fr;
-  }
-  .kpi-value {
-    font-size: 1.25rem;
   }
   .day-row {
     align-items: flex-start;
