@@ -1204,10 +1204,20 @@ body {
 }
 
 .week-unavail-full-label {
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 800;
   color: #b91c1c;
   margin-top: 2px;
+}
+
+.week-unavail-rec {
+  display: inline-block;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #991b1b;
+  background: rgba(220, 38, 38, 0.1);
+  padding: 1px 6px;
+  border-radius: 999px;
 }
 
 .week-unavail-hint {
@@ -1217,10 +1227,35 @@ body {
   line-height: 1.15;
 }
 
-/* Evidenziazione "OGGI" (bordo amaranto ben visibile + badge OGGI) */
+/* Evidenziazione "OGGI" e giorno selezionato nella Hero Card */
 .emp-week-cell.today {
-  box-shadow: 0 0 0 2.5px var(--primary);
+  border-color: var(--primary);
   opacity: 1;
+}
+
+.emp-week-cell.is-selected {
+  box-shadow: 0 0 0 2.5px var(--primary);
+  border-color: var(--primary);
+  opacity: 1;
+}
+
+.emp-week-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+
+.emp-week-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  margin-top: auto;
+}
+
+.emp-week-chevron {
+  display: none;
 }
 
 .week-today-tag {
@@ -1312,11 +1347,138 @@ body {
 
 .slot-lunch { background: #fef3c7; color: #92400e; }
 .slot-dinner { background: #fce7ec; color: #7a1c33; }
-.slot-off { font-size: 0.75rem; color: #94a3b8; margin-top: 6px; }
+.slot-off { font-size: 0.75rem; color: #94a3b8; margin-top: 4px; }
 
+/* Smartphone: lista verticale pulita (1 riga per giorno con barra colorata a sinistra) */
 @media (max-width: 680px) {
   .emp-week-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: 1fr;
+    gap: 7px;
+  }
+
+  .emp-week-cell {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: left;
+    padding: 10px 12px;
+    min-height: 54px;
+    gap: 10px;
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-left-width: 4.5px;
+    border-radius: 12px;
+  }
+
+  .emp-week-cell.hours-done {
+    background: var(--surface);
+    border-color: var(--border);
+    border-left-color: #22c55e;
+  }
+
+  .emp-week-cell.needs-hours {
+    background: #fffdf5;
+    border-color: #fde68a;
+    border-left-color: #f59e0b;
+  }
+
+  .emp-week-cell.working {
+    background: var(--surface);
+    border-color: var(--border);
+    border-left-color: var(--primary);
+  }
+
+  .emp-week-cell.is-unavail,
+  .emp-week-cell.is-unavail-full {
+    background: #fff7f7;
+    border: 1.5px solid #fecaca;
+    border-left: 4.5px solid #dc2626;
+    box-shadow: none;
+  }
+
+  .emp-week-cell.is-unavail-full::after {
+    display: none;
+  }
+
+  .emp-week-cell.is-off {
+    background: #f8f6f7;
+    border-color: #ece6e9;
+    border-left-color: #cbd5e1;
+    opacity: 0.86;
+  }
+
+  .emp-week-cell.today {
+    border-color: var(--primary-soft-border);
+    opacity: 1;
+  }
+
+  .emp-week-cell.is-selected {
+    border-color: var(--primary);
+    box-shadow: 0 2px 10px rgba(122, 28, 51, 0.14);
+    background: #fff8fa;
+    opacity: 1;
+  }
+
+  .emp-week-head {
+    width: 72px;
+    flex-shrink: 0;
+    align-items: flex-start;
+    gap: 1px;
+  }
+
+  .emp-week-day {
+    font-size: 0.85rem;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .emp-week-date {
+    font-size: 0.76rem;
+  }
+
+  .emp-week-slots {
+    flex: 1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-top: 0;
+    width: auto;
+  }
+
+  .emp-week-slots .slot-pill {
+    font-size: 0.76rem;
+    padding: 3px 8px;
+  }
+
+  .emp-week-slots .slot-off {
+    margin-top: 0;
+    font-size: 0.82rem;
+  }
+
+  .week-unavail-full-label {
+    margin-top: 0;
+    font-size: 0.82rem;
+  }
+
+  .emp-week-meta {
+    margin-top: 0;
+    margin-left: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .emp-week-chevron {
+    display: inline-block;
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: var(--muted);
+    line-height: 1;
+    opacity: 0.65;
   }
 }
 
@@ -2911,8 +3073,44 @@ html.dark-theme .week-unavail-full-label {
   color: #fecaca;
 }
 
-.week-unavail-hint {
+html.dark-theme .week-unavail-rec {
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.22);
+}
+
+html.dark-theme .week-unavail-hint {
   color: #fca5a5;
+}
+
+@media (max-width: 680px) {
+  html.dark-theme .emp-week-cell.hours-done,
+  html.dark-theme .emp-week-cell.working {
+    background: #1f181d;
+    border-color: #352932;
+  }
+  html.dark-theme .emp-week-cell.hours-done { border-left-color: #22c55e; }
+  html.dark-theme .emp-week-cell.working { border-left-color: var(--primary); }
+  html.dark-theme .emp-week-cell.needs-hours {
+    background: #271e12;
+    border-color: #5c4319;
+    border-left-color: #f59e0b;
+  }
+  html.dark-theme .emp-week-cell.is-unavail,
+  html.dark-theme .emp-week-cell.is-unavail-full {
+    background: #2c1519;
+    border-color: #6b242c;
+    border-left-color: #ef4444;
+  }
+  html.dark-theme .emp-week-cell.is-off {
+    background: #171316;
+    border-color: #282026;
+    border-left-color: #52454e;
+  }
+  html.dark-theme .emp-week-cell.is-selected {
+    background: #2e1b24;
+    border-color: var(--primary);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+  }
 }
 
 html.dark-theme .slot-notice {

@@ -1015,6 +1015,16 @@ function drawCurrentHeroCard() {
     noticeBtn.classList.remove('has-notice');
     noticeBtn.textContent = '📢 Avvisi';
   }
+
+  syncWeekSelectedCell(ctx.dateISO);
+}
+
+function syncWeekSelectedCell(selectedISO) {
+  const grid = $('emp-week-grid');
+  if (!grid) return;
+  grid.querySelectorAll('.emp-week-cell[data-week-iso]').forEach((el) => {
+    el.classList.toggle('is-selected', el.getAttribute('data-week-iso') === selectedISO);
+  });
 }
 
 function stepHeroCard(delta) {
@@ -1266,6 +1276,7 @@ async function renderEmployeeWeek() {
   }
   const todayISO = TU.todayISO();
   const bizTodayISO = TU.businessTodayISO();
+  const selectedHeroISO = state.todayContext?.dateISO || bizTodayISO;
 
   const grid = $('emp-week-grid');
   grid.innerHTML = '';
@@ -1290,12 +1301,8 @@ async function renderEmployeeWeek() {
 
     const needsHours = Boolean(sc && !sh && iso < todayISO);
     const hoursDone = Boolean(sh && iso <= todayISO);
-    const isOff = !sc && !sh && !hasUnav;
     const isUnavailOnly = !sc && !sh && hasUnav;
     const isUnavailFull = isUnavailOnly && unavL && unavD;
-    const unavHintHtml = isPureRecurring
-      ? '<div class="week-unavail-hint">🔁 Fisso settimanale</div>'
-      : '<div class="week-unavail-hint">Tieni premuto: annulla</div>';
 
     const stateClass = hoursDone
       ? 'hours-done'
@@ -1308,9 +1315,12 @@ async function renderEmployeeWeek() {
             : 'is-off';
 
     const cell = document.createElement('div');
-    cell.className = `emp-week-cell ${stateClass} ${iso === bizTodayISO ? 'today' : ''}`;
+    cell.className = `emp-week-cell ${stateClass} ${iso === bizTodayISO ? 'today' : ''} ${iso === selectedHeroISO ? 'is-selected' : ''}`;
+    cell.setAttribute('data-week-iso', iso);
 
-    let slotsHtml = '<div class="slot-off">Riposo</div>';
+    let slotsHtml = '<span class="slot-off">Riposo</span>';
+    const metaBadges = [];
+
     if (sc) {
       const pills = [];
       if (sc.lunch) {
@@ -1327,58 +1337,45 @@ async function renderEmployeeWeek() {
       }
       if (sh) {
         const h = Number(sh.total_hours || 0).toFixed(1);
-        pills.push(`<div class="week-cell-badge-ok">✅ ${h}h</div>`);
+        metaBadges.push(`<span class="week-cell-badge-ok">✅ ${h}h</span>`);
       } else if (needsHours) {
-        pills.push('<div class="week-cell-badge-warn">⏰ Da inserire</div>');
+        metaBadges.push('<span class="week-cell-badge-warn">⏰ Ore</span>');
       }
       if (hasActiveSwap) {
-        pills.push('<div class="week-cell-badge-swap">🔄 Scambio</div>');
+        metaBadges.push('<span class="week-cell-badge-swap">🔄 Scambio</span>');
       }
       if (noticeMsg) {
-        pills.push('<span class="slot-pill slot-notice">📢 Avviso</span>');
+        metaBadges.push('<span class="slot-pill slot-notice">📢</span>');
       }
-      if (hasUnav) {
-        pills.push(unavHintHtml);
-      }
-      slotsHtml = `<div class="emp-week-slots">${pills.join('')}</div>`;
+      slotsHtml = pills.join('');
     } else if (sh) {
-      const h = Number(sh.total_hours || 0).toFixed(2);
+      const h = Number(sh.total_hours || 0).toFixed(1);
       const label = sh.status === 'pending_approval' ? '⏳ Straord.' : '⚡ Straord.';
-      slotsHtml = `
-        <div class="emp-week-slots">
-          <span class="slot-pill slot-notice">${label}</span>
-          <span class="slot-pill slot-dinner">${h} h</span>
-        </div>
-      `;
+      slotsHtml = `<span class="slot-pill slot-notice">${label}</span>`;
+      metaBadges.push(`<span class="week-cell-badge-ok">✅ ${h}h</span>`);
     } else if (hasUnav) {
       if (isUnavailFull) {
-        slotsHtml = `
-          <div class="emp-week-slots">
-            <div class="week-unavail-full-label">Indisponibile</div>
-            ${unavHintHtml}
-          </div>
-        `;
+        slotsHtml = `<span class="week-unavail-full-label">🚫 Indisponibile</span>${isPureRecurring ? '<span class="week-unavail-rec">🔁 Fisso</span>' : ''}`;
       } else {
         const barredPills = [];
         if (unavL) barredPills.push('<span class="slot-pill slot-barred">☀️ Pranzo</span>');
         if (unavD) barredPills.push('<span class="slot-pill slot-barred">🌙 Cena</span>');
-        barredPills.push(unavHintHtml);
-        slotsHtml = `<div class="emp-week-slots">${barredPills.join('')}</div>`;
+        if (isPureRecurring) barredPills.push('<span class="week-unavail-rec">🔁 Fisso</span>');
+        slotsHtml = barredPills.join('');
       }
     }
 
-    // Opzione A: griglia settimanale pulita con solo contatore discreto (i nomi completi sono nella Hero Card!)
-    const dayCows = sc ? (cowByDate.get(iso) || []) : [];
-    const cowHtml = dayCows.length > 0
-      ? `<div class="week-cow-mini">👥 ${dayCows.length}</div>`
-      : '';
-
     const todayPill = iso === bizTodayISO ? '<span class="week-today-tag">OGGI</span>' : '';
     cell.innerHTML = `
-      <div class="emp-week-day">${dayShort} ${todayPill}</div>
-      <div class="emp-week-date">${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}</div>
-      ${slotsHtml}
-      ${cowHtml}
+      <div class="emp-week-head">
+        <div class="emp-week-day">${dayShort} ${todayPill}</div>
+        <div class="emp-week-date">${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}</div>
+      </div>
+      <div class="emp-week-slots">${slotsHtml}</div>
+      <div class="emp-week-meta">
+        ${metaBadges.join('')}
+        <span class="emp-week-chevron" aria-hidden="true">›</span>
+      </div>
     `;
 
     // Cliccando apre il giorno nella Hero Card; tenendo premuto su un'indisponibilità chiede conferma per annullarla
