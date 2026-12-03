@@ -983,7 +983,12 @@ function drawCurrentHeroCard() {
   } else {
     hoursBtn.disabled = false;
     unavailBtn.classList.add('hidden');
-    swapBtn.classList.add('hidden');
+    // Su OGGI (se non ha ancora segnato ore) consente comunque di proporre scambio prima del turno!
+    if (ctx.dateISO === todayISO && !ctx.shift && (ctx.sched?.lunch || ctx.sched?.dinner)) {
+      swapBtn.classList.remove('hidden');
+    } else {
+      swapBtn.classList.add('hidden');
+    }
     if (!ctx.sched && !ctx.shift) {
       hoursBtn.textContent = '⏱️ Inserisci orari';
     } else if (ctx.shift) {
@@ -1194,10 +1199,9 @@ function openTodayNoticesModal() {
   openModal('notice-modal');
 }
 
-function formatSwapSlotLabel(slot) {
-  if (slot === 'lunch') return '☀️ Pranzo';
-  if (slot === 'dinner') return '🌙 Cena';
-  return '☀️ Pranzo + 🌙 Cena';
+function formatSwapSlotLabel(slot, timeLabel = '') {
+  const base = slot === 'lunch' ? '☀️ Pranzo' : slot === 'dinner' ? '🌙 Cena' : '☀️ Pranzo + 🌙 Cena';
+  return timeLabel ? `${base} • ${timeLabel}` : base;
 }
 
 function renderEmployeeSwapBanner(swaps) {
@@ -1218,11 +1222,19 @@ function renderEmployeeSwapBanner(swaps) {
     const isIncoming = s.target_id === state.user.id;
     const item = document.createElement('div');
     item.className = 'pending-item';
+    const leg1Txt = `<strong>${formatDayLabel(s.work_date)}</strong> (${escapeHtml(formatSwapSlotLabel(s.slot, s.req_time_label))})`;
+    const isTwoWay = Boolean(s.counter_work_date && s.counter_slot);
+    const leg2Txt = isTwoWay
+      ? `<strong>${formatDayLabel(s.counter_work_date)}</strong> (${escapeHtml(formatSwapSlotLabel(s.counter_slot, s.counter_time_label))})`
+      : '';
 
     if (isIncoming) {
+      const desc = isTwoWay
+        ? `<strong>${escapeHtml(s.requester_name)}</strong> ti propone uno scambio: tu prendi ${leg1Txt} ↔️ lui/lei prende ${leg2Txt}`
+        : `<strong>${escapeHtml(s.requester_name)}</strong> ti chiede di coprire ${leg1Txt}`;
       item.innerHTML = `
         <div>
-          <strong>${escapeHtml(s.requester_name)}</strong> ti chiede di coprire <strong>${formatDayLabel(s.work_date)}</strong> (${formatSwapSlotLabel(s.slot)})
+          ${desc}
           ${s.note ? `<div class="small-text muted">📝 ${escapeHtml(s.note)}</div>` : ''}
         </div>
         <div class="btn-row">
@@ -1231,9 +1243,12 @@ function renderEmployeeSwapBanner(swaps) {
         </div>
       `;
     } else {
+      const desc = isTwoWay
+        ? `Hai proposto a <strong>${escapeHtml(s.target_name)}</strong>: cedi ${leg1Txt} ↔️ prendi ${leg2Txt}`
+        : `Hai proposto a <strong>${escapeHtml(s.target_name)}</strong> il turno di ${leg1Txt}`;
       item.innerHTML = `
         <div>
-          Hai proposto a <strong>${escapeHtml(s.target_name)}</strong> il turno di <strong>${formatDayLabel(s.work_date)}</strong> (${formatSwapSlotLabel(s.slot)})
+          ${desc}
           <div class="small-text muted">⏳ In attesa risposta di ${escapeHtml(s.target_name)} (appena accetta il calendario si aggiorna subito)</div>
         </div>
         <div class="btn-row">
@@ -1263,11 +1278,13 @@ async function renderEmployeeWeek() {
   const shiftMap = new Map(weekShifts.map((s) => [s.work_date, s]));
   const noticeMap = new Map(notices.map((n) => [n.work_date, n.message]));
   const unavailMap = new Map(weekUnavails.map((u) => [u.work_date, u]));
-  const activeSwapDates = new Set(
-    (mySwaps || [])
-      .filter((s) => s.status === 'pending_colleague' || s.status === 'pending_approval')
-      .map((s) => s.work_date)
-  );
+  const activeSwapDates = new Set();
+  for (const s of (mySwaps || [])) {
+    if (s.status === 'pending_colleague' || s.status === 'pending_approval') {
+      activeSwapDates.add(s.work_date);
+      if (s.counter_work_date) activeSwapDates.add(s.counter_work_date);
+    }
+  }
   const cowByDate = new Map();
   for (const cw of coworkers) {
     if (cw.user_id === state.user.id) continue;
@@ -1870,13 +1887,19 @@ async function renderPendingAlerts() {
   for (const sw of unseenSwaps) {
     const item = document.createElement('div');
     item.className = 'pending-item';
+    const isTwoWay = Boolean(sw.counter_work_date && sw.counter_slot);
+    const leg1 = `<strong>${formatDayLabel(sw.work_date)}</strong> (${escapeHtml(formatSwapSlotLabel(sw.slot, sw.req_time_label))})`;
+    const leg2 = isTwoWay
+      ? ` ⇄ <strong>${formatDayLabel(sw.counter_work_date)}</strong> (${escapeHtml(formatSwapSlotLabel(sw.counter_slot, sw.counter_time_label))})`
+      : '';
+    const arrow = isTwoWay ? '↔️' : '➔';
     item.innerHTML = `
       <div>
         <span class="badge badge-open">ℹ️ Scambio effettuato</span> ${deptBadge(sw.department)}
-        <strong>${escapeHtml(sw.requester_name)}</strong> ➔ <strong>${escapeHtml(sw.target_name)}</strong>
-        — <strong>${formatDayLabel(sw.work_date)}</strong> (${formatSwapSlotLabel(sw.slot)})
+        <strong>${escapeHtml(sw.requester_name)}</strong> ${arrow} <strong>${escapeHtml(sw.target_name)}</strong>
+        — ${leg1}${leg2}
         <div class="small-text muted">
-          Calendario già aggiornato automaticamente${sw.note ? ` • 📝 ${escapeHtml(sw.note)}` : ''}
+          Calendario e orari già aggiornati automaticamente${sw.note ? ` • 📝 ${escapeHtml(sw.note)}` : ''}
         </div>
       </div>
       <div class="btn-row">
@@ -5218,6 +5241,86 @@ function bindEvents() {
     openModal('support-modal');
   });
 
+  function updateSwapSummaryBox() {
+    const box = $('swap-summary-box');
+    const ctx = state.swapTargetCtx;
+    const targetSel = $('swap-target');
+    const counterSel = $('swap-counter-shift');
+    if (!ctx || !targetSel.value) {
+      box.classList.add('hidden');
+      return;
+    }
+    const slot = $('swap-slot').value;
+    const colName = targetSel.options[targetSel.selectedIndex]?.getAttribute('data-col-name') || 'il collega';
+    const lTime = TU.formatTimeShort(ctx.sched?.lunch_start || getDefaultSlotStart('lunch', state.user?.department));
+    const dTime = TU.formatTimeShort(ctx.sched?.dinner_start || getDefaultSlotStart('dinner', state.user?.department));
+    const myTimeLbl = slot === 'both' ? `${lTime} + ${dTime}` : slot === 'lunch' ? lTime : dTime;
+    const myDesc = `${formatDayLabel(ctx.dateISO)} • ${formatSwapSlotLabel(slot, myTimeLbl)}`;
+    const cVal = counterSel.value;
+    if (cVal) {
+      const cLabel = counterSel.options[counterSel.selectedIndex]?.textContent || '';
+      box.innerHTML = `🔄 <strong>Scambio confermato all'accettazione:</strong><br>• ${escapeHtml(colName)} farà: ${escapeHtml(myDesc)}<br>• Tu farai: ${escapeHtml(cLabel)}`;
+    } else {
+      box.innerHTML = `➡️ <strong>Cessione turno:</strong> ${escapeHtml(colName)} coprirà ${escapeHtml(myDesc)}`;
+    }
+    box.classList.remove('hidden');
+  }
+
+  async function loadColleagueCounterShifts() {
+    const counterSel = $('swap-counter-shift');
+    const targetId = $('swap-target').value;
+    const ctx = state.swapTargetCtx;
+    const mySlot = $('swap-slot').value;
+    const selectedCol = (state.swapColleagues || []).find((c) => c.id === targetId);
+    const moveLunch = mySlot === 'lunch' || mySlot === 'both';
+    const moveDinner = mySlot === 'dinner' || mySlot === 'both';
+    const targetBusyOnMySlot = Boolean(selectedCol && ((moveLunch && selectedCol.busy_lunch) || (moveDinner && selectedCol.busy_dinner)));
+
+    if (!targetId || !ctx) {
+      counterSel.innerHTML = '<option value="">— Solo cessione (nessun turno in cambio) —</option>';
+      updateSwapSummaryBox();
+      return;
+    }
+
+    counterSel.innerHTML = '<option value="">Caricamento turni del collega...</option>';
+    try {
+      const list = await db.getColleagueSwappableShifts(state.user.id, targetId);
+      const dept = state.user?.department || 'sala';
+      const opts = [];
+      if (!targetBusyOnMySlot) {
+        opts.push('<option value="">— Solo cessione (nessun turno in cambio) —</option>');
+      }
+      for (const sc of list) {
+        const isSameDay = sc.work_date === ctx.dateISO;
+        const lTime = TU.formatTimeShort(sc.lunch_start || getDefaultSlotStart('lunch', dept));
+        const dTime = TU.formatTimeShort(sc.dinner_start || getDefaultSlotStart('dinner', dept));
+
+        // Se il collega è già occupato nello stesso slot quel giorno, mostra solo lo scambio compatibile su quel giorno
+        if (targetBusyOnMySlot && !isSameDay) continue;
+
+        if (sc.lunch && (!sc.my_lunch || (isSameDay && moveLunch))) {
+          const val = `${sc.work_date}|lunch`;
+          opts.push(`<option value="${val}">${formatDayLabel(sc.work_date)} • ☀️ Pranzo • ${lTime}</option>`);
+        }
+        if (sc.dinner && (!sc.my_dinner || (isSameDay && moveDinner))) {
+          const val = `${sc.work_date}|dinner`;
+          opts.push(`<option value="${val}">${formatDayLabel(sc.work_date)} • 🌙 Cena • ${dTime}</option>`);
+        }
+        if (sc.lunch && sc.dinner && ((!sc.my_lunch && !sc.my_dinner) || (isSameDay && moveLunch && moveDinner))) {
+          const val = `${sc.work_date}|both`;
+          opts.push(`<option value="${val}">${formatDayLabel(sc.work_date)} • ☀️ Pranzo + 🌙 Cena • ${lTime} + ${dTime}</option>`);
+        }
+      }
+      if (opts.length === 0) {
+        opts.push('<option value="">Nessun turno scambiabile disponibile per questo collega</option>');
+      }
+      counterSel.innerHTML = opts.join('');
+    } catch (_) {
+      counterSel.innerHTML = '<option value="">— Solo cessione (nessun turno in cambio) —</option>';
+    }
+    updateSwapSummaryBox();
+  }
+
   function populateSwapColleaguesSelect() {
     const slot = $('swap-slot').value;
     const moveLunch = slot === 'lunch' || slot === 'both';
@@ -5227,6 +5330,7 @@ function bindEvents() {
 
     if (colleagues.length === 0) {
       targetSel.innerHTML = '<option value="">Nessun collega attivo nel tuo reparto</option>';
+      loadColleagueCounterShifts();
       return;
     }
 
@@ -5239,46 +5343,51 @@ function bindEvents() {
     }
 
     const opts = [];
-    if (free.length === 0) {
-      opts.push('<option value="">Tutti i colleghi del reparto sono già in turno</option>');
-    } else {
-      for (const c of free) {
-        opts.push(`<option value="${c.id}">${escapeHtml(c.full_name)} (libero)</option>`);
-      }
+    for (const c of free) {
+      opts.push(`<option value="${c.id}" data-col-name="${escapeHtml(c.full_name)}">${escapeHtml(c.full_name)} (libero quel giorno)</option>`);
     }
     for (const c of busy) {
-      opts.push(`<option value="" disabled>${escapeHtml(c.full_name)} — già in turno</option>`);
+      opts.push(`<option value="${c.id}" data-col-name="${escapeHtml(c.full_name)}">${escapeHtml(c.full_name)} — già in turno (scambio orario stesso giorno)</option>`);
     }
     targetSel.innerHTML = opts.join('');
+    loadColleagueCounterShifts();
   }
 
   $('swap-slot').addEventListener('change', populateSwapColleaguesSelect);
+  $('swap-target').addEventListener('change', loadColleagueCounterShifts);
+  $('swap-counter-shift').addEventListener('change', updateSwapSummaryBox);
 
-  // Dipendente: Proponi Scambio Turno dalla Hero Card
+  // Dipendente: Proponi Scambio Turno dalla Hero Card (oggi se senza ore + giorni futuri)
   $('btn-hero-swap').addEventListener('click', async () => {
     const ctx = state.todayContext;
-    if (!ctx || !ctx.sched || ctx.dateISO <= TU.todayISO()) return;
+    if (!ctx || !ctx.sched || ctx.dateISO < TU.todayISO() || ctx.shift) return;
     state.swapTargetCtx = ctx;
     state.swapColleagues = [];
     $('swap-modal-title').textContent = `🔄 Scambio turno — ${formatDayLabel(ctx.dateISO)}`;
     $('swap-error').classList.add('hidden');
+    $('swap-summary-box').classList.add('hidden');
     $('swap-note').value = '';
+
+    const dept = state.user?.department || 'sala';
+    const lTime = TU.formatTimeShort(ctx.sched.lunch_start || getDefaultSlotStart('lunch', dept));
+    const dTime = TU.formatTimeShort(ctx.sched.dinner_start || getDefaultSlotStart('dinner', dept));
 
     const slotSel = $('swap-slot');
     const slotOpts = [];
     if (ctx.sched.lunch && ctx.sched.dinner) {
-      slotOpts.push('<option value="both">☀️ Pranzo + 🌙 Cena (tutto il giorno)</option>');
-      slotOpts.push('<option value="lunch">☀️ Solo Pranzo</option>');
-      slotOpts.push('<option value="dinner">🌙 Solo Cena</option>');
+      slotOpts.push(`<option value="both">☀️ Pranzo (${lTime}) + 🌙 Cena (${dTime})</option>`);
+      slotOpts.push(`<option value="lunch">☀️ Solo Pranzo (dalle ${lTime})</option>`);
+      slotOpts.push(`<option value="dinner">🌙 Solo Cena (dalle ${dTime})</option>`);
     } else if (ctx.sched.lunch) {
-      slotOpts.push('<option value="lunch">☀️ Pranzo</option>');
+      slotOpts.push(`<option value="lunch">☀️ Pranzo (dalle ${lTime})</option>`);
     } else if (ctx.sched.dinner) {
-      slotOpts.push('<option value="dinner">🌙 Cena</option>');
+      slotOpts.push(`<option value="dinner">🌙 Cena (dalle ${dTime})</option>`);
     }
     slotSel.innerHTML = slotOpts.join('');
 
     const targetSel = $('swap-target');
     targetSel.innerHTML = '<option value="">Caricamento colleghi...</option>';
+    $('swap-counter-shift').innerHTML = '<option value="">— Solo cessione (nessun turno in cambio) —</option>';
     openModal('swap-modal');
     try {
       state.swapColleagues = await db.getSameDeptColleagues(state.user.id, ctx.dateISO);
@@ -5295,9 +5404,15 @@ function bindEvents() {
     const ctx = state.swapTargetCtx;
     const targetId = $('swap-target').value;
     if (!ctx || !targetId) {
-      errEl.textContent = 'Seleziona un collega libero a cui proporre lo scambio.';
+      errEl.textContent = 'Seleziona un collega a cui proporre lo scambio.';
       errEl.classList.remove('hidden');
       return;
+    }
+    const counterVal = $('swap-counter-shift').value || '';
+    let counterWorkDate = null;
+    let counterSlot = null;
+    if (counterVal.includes('|')) {
+      [counterWorkDate, counterSlot] = counterVal.split('|');
     }
     await withLoading($('btn-save-swap'), 'Invio...', async () => {
       try {
@@ -5306,7 +5421,9 @@ function bindEvents() {
           targetId,
           workDate: ctx.dateISO,
           slot: $('swap-slot').value,
-          note: $('swap-note').value
+          note: $('swap-note').value,
+          counterWorkDate,
+          counterSlot
         });
         closeModal('swap-modal');
         showToast('Proposta di scambio inviata al collega!');

@@ -1503,6 +1503,13 @@
           <select id="swap-target" required></select>
         </label>
         <label class="field">
+          <span>Vuoi prendere un suo turno in cambio? (opzionale)</span>
+          <select id="swap-counter-shift">
+            <option value="">— Solo cessione (nessun turno in cambio) —</option>
+          </select>
+        </label>
+        <div id="swap-summary-box" class="small-text hidden" style="padding:9px 11px;border-radius:10px;background:var(--primary-soft);color:var(--primary);font-weight:600;line-height:1.45;"></div>
+        <label class="field">
           <span>Nota (opzionale)</span>
           <input type="text" id="swap-note" placeholder="Es. Ho un esame, poi ti ricambio settimana prossima" />
         </label>

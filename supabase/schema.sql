@@ -833,6 +833,10 @@ create table if not exists public.shift_swaps (
 );
 
 alter table public.shift_swaps add column if not exists admin_seen boolean not null default false;
+alter table public.shift_swaps add column if not exists counter_work_date date;
+alter table public.shift_swaps add column if not exists counter_slot text check (counter_slot in ('lunch', 'dinner', 'both'));
+alter table public.shift_swaps add column if not exists req_time_label text not null default '';
+alter table public.shift_swaps add column if not exists counter_time_label text not null default '';
 
 create index if not exists idx_shift_swaps_date on public.shift_swaps(work_date);
 create index if not exists idx_shift_swaps_status on public.shift_swaps(status);
@@ -897,12 +901,71 @@ begin
 end;
 $$;
 
--- RPC: Crea una proposta di scambio con blocchi anti-sovrapposizione, reparto e data futura
+-- RPC: Turni pubblicati futuri (o di oggi senza ore) di un collega dello stesso reparto per vero scambio bidirezionale
+drop function if exists public.get_colleague_swappable_shifts(uuid);
+create or replace function public.get_colleague_swappable_shifts(p_target_id uuid)
+returns table (
+  work_date date,
+  lunch boolean,
+  lunch_start time,
+  dinner boolean,
+  dinner_start time,
+  my_lunch boolean,
+  my_dinner boolean
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_today date := (now() at time zone 'Europe/Rome')::date;
+  v_my_dept text;
+  v_tgt_dept text;
+begin
+  select p.department into v_my_dept from public.profiles p where p.id = auth.uid() and p.is_active = true;
+  select p.department into v_tgt_dept from public.profiles p where p.id = p_target_id and p.is_active = true and p.role in ('employee', 'super');
+  if v_my_dept is null or v_tgt_dept is null or v_my_dept <> v_tgt_dept or p_target_id = auth.uid() then
+    return;
+  end if;
+
+  return query
+  select
+    sc.work_date,
+    sc.lunch,
+    sc.lunch_start,
+    sc.dinner,
+    sc.dinner_start,
+    coalesce(mysc.lunch, false) as my_lunch,
+    coalesce(mysc.dinner, false) as my_dinner
+  from public.scheduled_shifts sc
+  left join public.scheduled_shifts mysc
+    on mysc.user_id = auth.uid()
+   and mysc.work_date = sc.work_date
+   and mysc.is_published = true
+  where sc.user_id = p_target_id
+    and sc.is_published = true
+    and (sc.lunch = true or sc.dinner = true)
+    and sc.work_date >= v_today
+    and sc.work_date <= (v_today + 21)
+    and not exists (
+      select 1 from public.shifts sh
+      where sh.work_date = sc.work_date
+        and sh.user_id in (auth.uid(), p_target_id)
+    )
+  order by sc.work_date asc;
+end;
+$$;
+
+-- RPC: Crea una proposta di scambio (cessione singola o vero scambio 2-way con orari esatti)
+drop function if exists public.create_shift_swap(uuid, date, text, text);
+drop function if exists public.create_shift_swap(uuid, date, text, text, date, text);
 create or replace function public.create_shift_swap(
   p_target_id uuid,
   p_work_date date,
   p_slot text,
-  p_note text default ''
+  p_note text default '',
+  p_counter_work_date date default null,
+  p_counter_slot text default null
 )
 returns uuid
 language plpgsql
@@ -915,18 +978,49 @@ declare
   v_tgt_prof record;
   v_req_sc record;
   v_tgt_sc record;
+  v_tgt_counter_sc record;
+  v_req_counter_sc record;
+  v_rs record;
+  v_def_l text;
+  v_def_d text;
   v_move_lunch boolean := p_slot in ('lunch', 'both');
   v_move_dinner boolean := p_slot in ('dinner', 'both');
+  v_c_move_lunch boolean := coalesce(p_counter_slot, '') in ('lunch', 'both');
+  v_c_move_dinner boolean := coalesce(p_counter_slot, '') in ('dinner', 'both');
+  v_req_time_label text := '';
+  v_counter_time_label text := '';
   v_new_id uuid;
 begin
   if p_slot not in ('lunch', 'dinner', 'both') then
     raise exception 'Slot turno non valido.';
   end if;
+  if (p_counter_work_date is null) <> (p_counter_slot is null) then
+    raise exception 'Specifica sia data che turno di scambio del collega.';
+  end if;
+  if p_counter_slot is not null and p_counter_slot not in ('lunch', 'dinner', 'both') then
+    raise exception 'Slot turno di contropartita non valido.';
+  end if;
   if p_target_id is null or p_target_id = auth.uid() then
     raise exception 'Seleziona un collega valido.';
   end if;
-  if p_work_date <= v_today then
-    raise exception 'Puoi proporre uno scambio solo per turni futuri.';
+  if p_work_date < v_today then
+    raise exception 'Puoi proporre uno scambio solo per turni di oggi o futuri.';
+  end if;
+  if p_counter_work_date is not null and p_counter_work_date < v_today then
+    raise exception 'Il turno di scambio del collega deve essere di oggi o futuro.';
+  end if;
+
+  if exists (
+    select 1 from public.shifts
+    where work_date = p_work_date and user_id in (auth.uid(), p_target_id)
+  ) then
+    raise exception 'Non puoi scambiare un turno con ore già registrate.';
+  end if;
+  if p_counter_work_date is not null and exists (
+    select 1 from public.shifts
+    where work_date = p_counter_work_date and user_id in (auth.uid(), p_target_id)
+  ) then
+    raise exception 'Ci sono già ore registrate nel giorno di scambio scelto.';
   end if;
 
   select * into v_req_prof from public.profiles where id = auth.uid() and is_active = true;
@@ -938,6 +1032,15 @@ begin
     raise exception 'Puoi scambiare turni solo con colleghi dello stesso reparto.';
   end if;
 
+  select * into v_rs from public.restaurant_settings where id = 1;
+  if v_req_prof.department = 'sala' then
+    v_def_l := coalesce(v_rs.sala_lunch_start, '12:00');
+    v_def_d := coalesce(v_rs.sala_dinner_start, '19:00');
+  else
+    v_def_l := coalesce(v_rs.default_lunch_start, '10:00');
+    v_def_d := coalesce(v_rs.default_dinner_start, '18:30');
+  end if;
+
   -- Verifica che il richiedente abbia davvero quel turno pubblicato
   select * into v_req_sc from public.scheduled_shifts
   where user_id = auth.uid() and work_date = p_work_date and is_published = true;
@@ -947,14 +1050,48 @@ begin
     raise exception 'Non risulti in turno nello slot selezionato.';
   end if;
 
-  -- Blocco anti-sovrapposizione: il collega non può già essere in turno nello stesso slot
+  v_req_time_label := case
+    when p_slot = 'both' then coalesce(to_char(v_req_sc.lunch_start, 'HH24:MI'), v_def_l) || ' + ' || coalesce(to_char(v_req_sc.dinner_start, 'HH24:MI'), v_def_d)
+    when p_slot = 'lunch' then coalesce(to_char(v_req_sc.lunch_start, 'HH24:MI'), v_def_l)
+    else coalesce(to_char(v_req_sc.dinner_start, 'HH24:MI'), v_def_d)
+  end;
+
+  -- Controllo sovrapposizione su p_work_date (consentita solo se lo stesso slot viene scambiato in senso opposto sullo stesso giorno!)
   select * into v_tgt_sc from public.scheduled_shifts
   where user_id = p_target_id and work_date = p_work_date and is_published = true;
-  if v_move_lunch and coalesce(v_tgt_sc.lunch, false) then
+  if v_move_lunch and coalesce(v_tgt_sc.lunch, false) and not (p_counter_work_date = p_work_date and v_c_move_lunch) then
     raise exception 'Questo collega è già in turno a Pranzo in quella giornata.';
   end if;
-  if v_move_dinner and coalesce(v_tgt_sc.dinner, false) then
+  if v_move_dinner and coalesce(v_tgt_sc.dinner, false) and not (p_counter_work_date = p_work_date and v_c_move_dinner) then
     raise exception 'Questo collega è già in turno a Cena in quella giornata.';
+  end if;
+
+  -- Verifica eventuale turno di contropartita (scambio bidirezionale 2-way)
+  if p_counter_work_date is not null then
+    select * into v_tgt_counter_sc from public.scheduled_shifts
+    where user_id = p_target_id and work_date = p_counter_work_date and is_published = true;
+    if v_tgt_counter_sc.id is null
+       or (v_c_move_lunch and not coalesce(v_tgt_counter_sc.lunch, false))
+       or (v_c_move_dinner and not coalesce(v_tgt_counter_sc.dinner, false)) then
+      raise exception 'Il collega non risulta in turno nella data di scambio selezionata.';
+    end if;
+
+    if p_counter_work_date <> p_work_date then
+      select * into v_req_counter_sc from public.scheduled_shifts
+      where user_id = auth.uid() and work_date = p_counter_work_date and is_published = true;
+      if v_c_move_lunch and coalesce(v_req_counter_sc.lunch, false) then
+        raise exception 'Sei già in turno a Pranzo nella giornata del collega.';
+      end if;
+      if v_c_move_dinner and coalesce(v_req_counter_sc.dinner, false) then
+        raise exception 'Sei già in turno a Cena nella giornata del collega.';
+      end if;
+    end if;
+
+    v_counter_time_label := case
+      when p_counter_slot = 'both' then coalesce(to_char(v_tgt_counter_sc.lunch_start, 'HH24:MI'), v_def_l) || ' + ' || coalesce(to_char(v_tgt_counter_sc.dinner_start, 'HH24:MI'), v_def_d)
+      when p_counter_slot = 'lunch' then coalesce(to_char(v_tgt_counter_sc.lunch_start, 'HH24:MI'), v_def_l)
+      else coalesce(to_char(v_tgt_counter_sc.dinner_start, 'HH24:MI'), v_def_d)
+    end;
   end if;
 
   -- Evita duplicati pendenti per lo stesso giorno
@@ -967,15 +1104,20 @@ begin
     raise exception 'Hai già una proposta di scambio in attesa per questo giorno.';
   end if;
 
-  insert into public.shift_swaps (work_date, slot, requester_id, target_id, status, admin_seen, note)
-  values (p_work_date, p_slot, auth.uid(), p_target_id, 'pending_colleague', false, coalesce(trim(p_note), ''))
+  insert into public.shift_swaps (
+    work_date, slot, requester_id, target_id, status, admin_seen, note,
+    counter_work_date, counter_slot, req_time_label, counter_time_label
+  ) values (
+    p_work_date, p_slot, auth.uid(), p_target_id, 'pending_colleague', false, coalesce(trim(p_note), ''),
+    p_counter_work_date, p_counter_slot, v_req_time_label, v_counter_time_label
+  )
   returning id into v_new_id;
 
   return v_new_id;
 end;
 $$;
 
--- RPC: Risposta allo scambio (accept -> aggiorna subito calendario | reject | cancel)
+-- RPC: Risposta allo scambio (accept -> trasferisce 1-way o 2-way mantenendo ORARI ESATTI su pubblicato e bozze!)
 create or replace function public.respond_shift_swap(p_swap_id uuid, p_action text)
 returns void
 language plpgsql
@@ -989,12 +1131,20 @@ declare
   v_tgt_prof record;
   v_req record;
   v_tgt record;
+  v_tgt2 record;
+  v_req2 record;
   v_move_lunch boolean;
   v_move_dinner boolean;
-  v_req_lunch boolean;
-  v_req_dinner boolean;
-  v_tgt_lunch boolean;
-  v_tgt_dinner boolean;
+  v_c_move_lunch boolean;
+  v_c_move_dinner boolean;
+  v_req_l boolean;
+  v_req_ls time;
+  v_req_d boolean;
+  v_req_ds time;
+  v_tgt_l boolean;
+  v_tgt_ls time;
+  v_tgt_d boolean;
+  v_tgt_ds time;
 begin
   if p_action not in ('accept', 'reject', 'cancel') then
     raise exception 'Azione non valida.';
@@ -1026,19 +1176,17 @@ begin
   end if;
 
   -- ACCETTAZIONE AUTOMATICA con tutti i blocchi di sicurezza:
-  -- 1) Mai su giorni passati (blocco scambi retroattivi)
-  if v_swap.work_date < v_today then
+  if v_swap.work_date < v_today or (v_swap.counter_work_date is not null and v_swap.counter_work_date < v_today) then
     raise exception 'Non è possibile accettare uno scambio per un giorno già passato.';
   end if;
-  -- 2) Mai se ci sono già ore lavorate registrate quel giorno
   if exists (
     select 1 from public.shifts
-    where work_date = v_swap.work_date
+    where work_date in (v_swap.work_date, coalesce(v_swap.counter_work_date, v_swap.work_date))
       and user_id in (v_swap.requester_id, v_swap.target_id)
   ) then
     raise exception 'Non è possibile scambiare un turno con ore già registrate.';
   end if;
-  -- 3) Entrambi attivi e stesso reparto
+
   select * into v_req_prof from public.profiles where id = v_swap.requester_id and is_active = true;
   select * into v_tgt_prof from public.profiles where id = v_swap.target_id and is_active = true;
   if v_req_prof.id is null or v_tgt_prof.id is null or v_req_prof.department <> v_tgt_prof.department then
@@ -1047,8 +1195,10 @@ begin
 
   v_move_lunch := v_swap.slot in ('lunch', 'both');
   v_move_dinner := v_swap.slot in ('dinner', 'both');
+  v_c_move_lunch := coalesce(v_swap.counter_slot, '') in ('lunch', 'both');
+  v_c_move_dinner := coalesce(v_swap.counter_slot, '') in ('dinner', 'both');
 
-  -- 4) Il richiedente deve ancora avere il turno pubblicato
+  -- Verifica turno del richiedente (Leg 1)
   select * into v_req from public.scheduled_shifts
   where user_id = v_swap.requester_id and work_date = v_swap.work_date and is_published = true;
   if v_req.id is null
@@ -1057,55 +1207,173 @@ begin
     raise exception 'Il turno non è più assegnato al collega (calendario modificato).';
   end if;
 
-  -- 5) Blocco anti-sovrapposizione (nessun buco di personale)
   select * into v_tgt from public.scheduled_shifts
   where user_id = v_swap.target_id and work_date = v_swap.work_date;
-  if v_move_lunch and coalesce(v_tgt.lunch, false) then
-    raise exception 'Sei già in turno a Pranzo in questa giornata!';
-  end if;
-  if v_move_dinner and coalesce(v_tgt.dinner, false) then
-    raise exception 'Sei già in turno a Cena in questa giornata!';
-  end if;
 
-  -- Aggiorna richiedente (toglie gli slot ceduti)
-  v_req_lunch := coalesce(v_req.lunch, false) and not v_move_lunch;
-  v_req_dinner := coalesce(v_req.dinner, false) and not v_move_dinner;
-  if not v_req_lunch and not v_req_dinner and not coalesce(v_req.has_draft, false) then
-    delete from public.scheduled_shifts where id = v_req.id;
-  else
-    update public.scheduled_shifts
-    set lunch = v_req_lunch,
-        lunch_start = case when v_req_lunch then lunch_start else null end,
-        dinner = v_req_dinner,
-        dinner_start = case when v_req_dinner then dinner_start else null end,
-        is_published = (v_req_lunch or v_req_dinner),
-        updated_at = now()
+  -- CASO A: Scambio 2-way sullo STESSO giorno (es. 19:00 <-> 19:30 oppure Pranzo <-> Cena)
+  if v_swap.counter_work_date = v_swap.work_date then
+    if v_tgt.id is null or not coalesce(v_tgt.is_published, false)
+       or (v_c_move_lunch and not coalesce(v_tgt.lunch, false))
+       or (v_c_move_dinner and not coalesce(v_tgt.dinner, false)) then
+      raise exception 'Il tuo turno di contropartita non è più disponibile (calendario modificato).';
+    end if;
+    if v_move_lunch and coalesce(v_tgt.lunch, false) and not v_c_move_lunch then
+      raise exception 'Sei già in turno a Pranzo in questa giornata!';
+    end if;
+    if v_move_dinner and coalesce(v_tgt.dinner, false) and not v_c_move_dinner then
+      raise exception 'Sei già in turno a Cena in questa giornata!';
+    end if;
+
+    v_req_l := coalesce(v_req.lunch, false);   v_req_ls := v_req.lunch_start;
+    v_req_d := coalesce(v_req.dinner, false);  v_req_ds := v_req.dinner_start;
+    v_tgt_l := coalesce(v_tgt.lunch, false);   v_tgt_ls := v_tgt.lunch_start;
+    v_tgt_d := coalesce(v_tgt.dinner, false);  v_tgt_ds := v_tgt.dinner_start;
+
+    if v_move_lunch and v_c_move_lunch then
+      v_req_ls := v_tgt.lunch_start; v_tgt_ls := v_req.lunch_start;
+    elsif v_move_lunch then
+      v_req_l := false; v_req_ls := null; v_tgt_l := true; v_tgt_ls := v_req.lunch_start;
+    elsif v_c_move_lunch then
+      v_tgt_l := false; v_tgt_ls := null; v_req_l := true; v_req_ls := v_tgt.lunch_start;
+    end if;
+
+    if v_move_dinner and v_c_move_dinner then
+      v_req_ds := v_tgt.dinner_start; v_tgt_ds := v_req.dinner_start;
+    elsif v_move_dinner then
+      v_req_d := false; v_req_ds := null; v_tgt_d := true; v_tgt_ds := v_req.dinner_start;
+    elsif v_c_move_dinner then
+      v_tgt_d := false; v_tgt_ds := null; v_req_d := true; v_req_ds := v_tgt.dinner_start;
+    end if;
+
+    update public.scheduled_shifts set
+      lunch = v_req_l, lunch_start = v_req_ls, dinner = v_req_d, dinner_start = v_req_ds,
+      draft_lunch = case when has_draft then v_req_l else draft_lunch end,
+      draft_lunch_start = case when has_draft then v_req_ls else draft_lunch_start end,
+      draft_dinner = case when has_draft then v_req_d else draft_dinner end,
+      draft_dinner_start = case when has_draft then v_req_ds else draft_dinner_start end,
+      is_published = (v_req_l or v_req_d), updated_at = now()
     where id = v_req.id;
-  end if;
 
-  -- Aggiorna destinatario (aggiunge gli slot presi in carico)
-  v_tgt_lunch := coalesce(v_tgt.lunch, false) or v_move_lunch;
-  v_tgt_dinner := coalesce(v_tgt.dinner, false) or v_move_dinner;
-  insert into public.scheduled_shifts (
-    user_id, work_date, lunch, lunch_start, dinner, dinner_start, is_published, has_draft, updated_at
-  ) values (
-    v_swap.target_id,
-    v_swap.work_date,
-    v_tgt_lunch,
-    case when v_move_lunch then coalesce(v_req.lunch_start, v_tgt.lunch_start) else v_tgt.lunch_start end,
-    v_tgt_dinner,
-    case when v_move_dinner then coalesce(v_req.dinner_start, v_tgt.dinner_start) else v_tgt.dinner_start end,
-    true,
-    false,
-    now()
-  )
-  on conflict (user_id, work_date) do update set
-    lunch = excluded.lunch,
-    lunch_start = excluded.lunch_start,
-    dinner = excluded.dinner,
-    dinner_start = excluded.dinner_start,
-    is_published = true,
-    updated_at = now();
+    update public.scheduled_shifts set
+      lunch = v_tgt_l, lunch_start = v_tgt_ls, dinner = v_tgt_d, dinner_start = v_tgt_ds,
+      draft_lunch = case when has_draft then v_tgt_l else draft_lunch end,
+      draft_lunch_start = case when has_draft then v_tgt_ls else draft_lunch_start end,
+      draft_dinner = case when has_draft then v_tgt_d else draft_dinner end,
+      draft_dinner_start = case when has_draft then v_tgt_ds else draft_dinner_start end,
+      is_published = (v_tgt_l or v_tgt_d), updated_at = now()
+    where id = v_tgt.id;
+
+  else
+    -- CASO B: Cessione 1-way oppure Scambio 2-way su GIORNI DIVERSI (es. Oggi 19:00 <-> Domani 19:30)
+    if v_move_lunch and coalesce(v_tgt.lunch, false) then
+      raise exception 'Sei già in turno a Pranzo in questa giornata!';
+    end if;
+    if v_move_dinner and coalesce(v_tgt.dinner, false) then
+      raise exception 'Sei già in turno a Cena in questa giornata!';
+    end if;
+
+    if v_swap.counter_work_date is not null then
+      select * into v_tgt2 from public.scheduled_shifts
+      where user_id = v_swap.target_id and work_date = v_swap.counter_work_date and is_published = true;
+      if v_tgt2.id is null
+         or (v_c_move_lunch and not coalesce(v_tgt2.lunch, false))
+         or (v_c_move_dinner and not coalesce(v_tgt2.dinner, false)) then
+        raise exception 'Il tuo turno di contropartita non è più disponibile (calendario modificato).';
+      end if;
+      select * into v_req2 from public.scheduled_shifts
+      where user_id = v_swap.requester_id and work_date = v_swap.counter_work_date;
+      if v_c_move_lunch and coalesce(v_req2.lunch, false) then
+        raise exception 'Il collega risulta già in turno a Pranzo nel giorno di contropartita.';
+      end if;
+      if v_c_move_dinner and coalesce(v_req2.dinner, false) then
+        raise exception 'Il collega risulta già in turno a Cena nel giorno di contropartita.';
+      end if;
+    end if;
+
+    -- LEG 1: Richiedente -> Destinatario su v_swap.work_date (mantenendo orario esatto di v_req!)
+    v_req_l := coalesce(v_req.lunch, false) and not v_move_lunch;
+    v_req_d := coalesce(v_req.dinner, false) and not v_move_dinner;
+    v_req_ls := case when v_req_l then v_req.lunch_start else null end;
+    v_req_ds := case when v_req_d then v_req.dinner_start else null end;
+
+    if not v_req_l and not v_req_d and not coalesce(v_req.has_draft, false) then
+      delete from public.scheduled_shifts where id = v_req.id;
+    else
+      update public.scheduled_shifts set
+        lunch = v_req_l, lunch_start = v_req_ls, dinner = v_req_d, dinner_start = v_req_ds,
+        draft_lunch = case when has_draft then (case when v_move_lunch then false else draft_lunch end) else draft_lunch end,
+        draft_lunch_start = case when has_draft then (case when v_move_lunch then null else draft_lunch_start end) else draft_lunch_start end,
+        draft_dinner = case when has_draft then (case when v_move_dinner then false else draft_dinner end) else draft_dinner end,
+        draft_dinner_start = case when has_draft then (case when v_move_dinner then null else draft_dinner_start end) else draft_dinner_start end,
+        is_published = (v_req_l or v_req_d), updated_at = now()
+      where id = v_req.id;
+    end if;
+
+    v_tgt_l := coalesce(v_tgt.lunch, false) or v_move_lunch;
+    v_tgt_d := coalesce(v_tgt.dinner, false) or v_move_dinner;
+    v_tgt_ls := case when v_move_lunch then v_req.lunch_start else v_tgt.lunch_start end;
+    v_tgt_ds := case when v_move_dinner then v_req.dinner_start else v_tgt.dinner_start end;
+
+    insert into public.scheduled_shifts (
+      user_id, work_date, lunch, lunch_start, dinner, dinner_start, is_published, has_draft, updated_at
+    ) values (
+      v_swap.target_id, v_swap.work_date, v_tgt_l, v_tgt_ls, v_tgt_d, v_tgt_ds, true, false, now()
+    )
+    on conflict (user_id, work_date) do update set
+      lunch = excluded.lunch,
+      lunch_start = excluded.lunch_start,
+      dinner = excluded.dinner,
+      dinner_start = excluded.dinner_start,
+      draft_lunch = case when public.scheduled_shifts.has_draft then (coalesce(public.scheduled_shifts.draft_lunch, false) or v_move_lunch) else public.scheduled_shifts.draft_lunch end,
+      draft_lunch_start = case when public.scheduled_shifts.has_draft then (case when v_move_lunch then v_req.lunch_start else public.scheduled_shifts.draft_lunch_start end) else public.scheduled_shifts.draft_lunch_start end,
+      draft_dinner = case when public.scheduled_shifts.has_draft then (coalesce(public.scheduled_shifts.draft_dinner, false) or v_move_dinner) else public.scheduled_shifts.draft_dinner end,
+      draft_dinner_start = case when public.scheduled_shifts.has_draft then (case when v_move_dinner then v_req.dinner_start else public.scheduled_shifts.draft_dinner_start end) else public.scheduled_shifts.draft_dinner_start end,
+      is_published = true,
+      updated_at = now();
+
+    -- LEG 2 (se 2-way): Destinatario -> Richiedente su v_swap.counter_work_date (mantenendo orario esatto di v_tgt2!)
+    if v_swap.counter_work_date is not null then
+      v_tgt_l := coalesce(v_tgt2.lunch, false) and not v_c_move_lunch;
+      v_tgt_d := coalesce(v_tgt2.dinner, false) and not v_c_move_dinner;
+      v_tgt_ls := case when v_tgt_l then v_tgt2.lunch_start else null end;
+      v_tgt_ds := case when v_tgt_d then v_tgt2.dinner_start else null end;
+
+      if not v_tgt_l and not v_tgt_d and not coalesce(v_tgt2.has_draft, false) then
+        delete from public.scheduled_shifts where id = v_tgt2.id;
+      else
+        update public.scheduled_shifts set
+          lunch = v_tgt_l, lunch_start = v_tgt_ls, dinner = v_tgt_d, dinner_start = v_tgt_ds,
+          draft_lunch = case when has_draft then (case when v_c_move_lunch then false else draft_lunch end) else draft_lunch end,
+          draft_lunch_start = case when has_draft then (case when v_c_move_lunch then null else draft_lunch_start end) else draft_lunch_start end,
+          draft_dinner = case when has_draft then (case when v_c_move_dinner then false else draft_dinner end) else draft_dinner end,
+          draft_dinner_start = case when has_draft then (case when v_c_move_dinner then null else draft_dinner_start end) else draft_dinner_start end,
+          is_published = (v_tgt_l or v_tgt_d), updated_at = now()
+        where id = v_tgt2.id;
+      end if;
+
+      v_req_l := coalesce(v_req2.lunch, false) or v_c_move_lunch;
+      v_req_d := coalesce(v_req2.dinner, false) or v_c_move_dinner;
+      v_req_ls := case when v_c_move_lunch then v_tgt2.lunch_start else v_req2.lunch_start end;
+      v_req_ds := case when v_c_move_dinner then v_tgt2.dinner_start else v_req2.dinner_start end;
+
+      insert into public.scheduled_shifts (
+        user_id, work_date, lunch, lunch_start, dinner, dinner_start, is_published, has_draft, updated_at
+      ) values (
+        v_swap.requester_id, v_swap.counter_work_date, v_req_l, v_req_ls, v_req_d, v_req_ds, true, false, now()
+      )
+      on conflict (user_id, work_date) do update set
+        lunch = excluded.lunch,
+        lunch_start = excluded.lunch_start,
+        dinner = excluded.dinner,
+        dinner_start = excluded.dinner_start,
+        draft_lunch = case when public.scheduled_shifts.has_draft then (coalesce(public.scheduled_shifts.draft_lunch, false) or v_c_move_lunch) else public.scheduled_shifts.draft_lunch end,
+        draft_lunch_start = case when public.scheduled_shifts.has_draft then (case when v_c_move_lunch then v_tgt2.lunch_start else public.scheduled_shifts.draft_lunch_start end) else public.scheduled_shifts.draft_lunch_start end,
+        draft_dinner = case when public.scheduled_shifts.has_draft then (coalesce(public.scheduled_shifts.draft_dinner, false) or v_c_move_dinner) else public.scheduled_shifts.draft_dinner end,
+        draft_dinner_start = case when public.scheduled_shifts.has_draft then (case when v_c_move_dinner then v_tgt2.dinner_start else public.scheduled_shifts.draft_dinner_start end) else public.scheduled_shifts.draft_dinner_start end,
+        is_published = true,
+        updated_at = now();
+    end if;
+  end if;
 
   update public.shift_swaps
   set status = 'approved', admin_seen = false, updated_at = now()
@@ -1113,12 +1381,17 @@ begin
 end;
 $$;
 
--- RPC: Scambi in cui l'utente corrente è coinvolto (con nomi leggibili)
+-- RPC: Scambi in cui l'utente corrente è coinvolto (con nomi leggibili e contropartita/orari)
+drop function if exists public.get_my_shift_swaps();
 create or replace function public.get_my_shift_swaps()
 returns table (
   id uuid,
   work_date date,
   slot text,
+  counter_work_date date,
+  counter_slot text,
+  req_time_label text,
+  counter_time_label text,
   requester_id uuid,
   requester_name text,
   target_id uuid,
@@ -1134,6 +1407,8 @@ set search_path = public
 as $$
   select
     s.id, s.work_date, s.slot,
+    s.counter_work_date, s.counter_slot,
+    s.req_time_label, s.counter_time_label,
     s.requester_id, pr.full_name as requester_name,
     s.target_id, pt.full_name as target_name,
     pr.department,
@@ -1149,12 +1424,17 @@ $$;
 -- RPC: Notifiche informative ad Admin/Super degli scambi già avvenuti automaticamente
 drop function if exists public.get_pending_approval_swaps();
 drop function if exists public.review_shift_swap(uuid, boolean);
+drop function if exists public.get_unseen_approved_swaps();
 
 create or replace function public.get_unseen_approved_swaps()
 returns table (
   id uuid,
   work_date date,
   slot text,
+  counter_work_date date,
+  counter_slot text,
+  req_time_label text,
+  counter_time_label text,
   requester_id uuid,
   requester_name text,
   target_id uuid,
@@ -1176,6 +1456,8 @@ begin
   return query
   select
     s.id, s.work_date, s.slot,
+    s.counter_work_date, s.counter_slot,
+    s.req_time_label, s.counter_time_label,
     s.requester_id, pr.full_name as requester_name,
     s.target_id, pt.full_name as target_name,
     pr.department,

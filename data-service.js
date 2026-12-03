@@ -1115,27 +1115,115 @@ class DemoDataService {
     }
   }
 
-  async createShiftSwap({ requesterId, targetId, workDate, slot, note }) {
+  async getColleagueSwappableShifts(userId, targetId) {
+    const db = this._load();
+    const me = (db.profiles || []).find((u) => u.id === userId && u.is_active);
+    const tgt = (db.profiles || []).find((u) => u.id === targetId && u.is_active && u.role !== 'admin');
+    if (!me || !tgt || me.department !== tgt.department || userId === targetId) return [];
+
+    const todayISO = window.TimeUtils.todayISO();
+    const maxDate = new Date();
+    maxDate.setDate(maxDate.getDate() + 21);
+    const endISO = window.TimeUtils.toDateISO(maxDate);
+
+    const shifts = db.shifts || [];
+    const sched = db.scheduled_shifts || [];
+    const mySchedByDate = new Map(
+      sched
+        .filter((sc) => sc.user_id === userId && sc.is_published !== false)
+        .map((sc) => [sc.work_date, sc])
+    );
+
+    return sched
+      .filter((sc) =>
+        sc.user_id === targetId
+        && sc.is_published !== false
+        && (sc.lunch || sc.dinner)
+        && sc.work_date >= todayISO
+        && sc.work_date <= endISO
+        && !shifts.some((sh) => sh.work_date === sc.work_date && (sh.user_id === userId || sh.user_id === targetId))
+      )
+      .sort((a, b) => a.work_date.localeCompare(b.work_date))
+      .map((sc) => {
+        const mySc = mySchedByDate.get(sc.work_date);
+        return {
+          work_date: sc.work_date,
+          lunch: Boolean(sc.lunch),
+          lunch_start: sc.lunch_start || null,
+          dinner: Boolean(sc.dinner),
+          dinner_start: sc.dinner_start || null,
+          my_lunch: Boolean(mySc?.lunch),
+          my_dinner: Boolean(mySc?.dinner)
+        };
+      });
+  }
+
+  async createShiftSwap({ requesterId, targetId, workDate, slot, note, counterWorkDate = null, counterSlot = null }) {
     if (!targetId || targetId === requesterId) throw new Error('Seleziona un collega valido.');
-    if (workDate <= window.TimeUtils.todayISO()) throw new Error('Puoi proporre uno scambio solo per turni futuri.');
+    const todayISO = window.TimeUtils.todayISO();
+    if (workDate < todayISO) throw new Error('Puoi proporre uno scambio solo per turni di oggi o futuri.');
+    if ((counterWorkDate && !counterSlot) || (!counterWorkDate && counterSlot)) {
+      throw new Error('Specifica sia data che turno di scambio del collega.');
+    }
+    if (counterWorkDate && counterWorkDate < todayISO) {
+      throw new Error('Il turno di scambio del collega deve essere di oggi o futuro.');
+    }
+
     const db = this._load();
     db.shift_swaps = db.shift_swaps || [];
+    const hasHours1 = (db.shifts || []).some((sh) => sh.work_date === workDate && (sh.user_id === requesterId || sh.user_id === targetId));
+    if (hasHours1) throw new Error('Non puoi scambiare un turno con ore già registrate.');
+    if (counterWorkDate) {
+      const hasHours2 = (db.shifts || []).some((sh) => sh.work_date === counterWorkDate && (sh.user_id === requesterId || sh.user_id === targetId));
+      if (hasHours2) throw new Error('Ci sono già ore registrate nel giorno di scambio scelto.');
+    }
+
     const reqUser = (db.profiles || []).find((u) => u.id === requesterId && u.is_active);
     const tgtUser = (db.profiles || []).find((u) => u.id === targetId && u.is_active && u.role !== 'admin');
     if (!reqUser || !tgtUser || reqUser.department !== tgtUser.department) {
       throw new Error('Puoi scambiare turni solo con colleghi attivi dello stesso reparto.');
     }
 
+    const rs = db.restaurant_settings || {};
+    const defL = reqUser.department === 'sala' ? (rs.sala_lunch_start || '12:00') : (rs.default_lunch_start || '10:00');
+    const defD = reqUser.department === 'sala' ? (rs.sala_dinner_start || '19:00') : (rs.default_dinner_start || '18:30');
+    const fmtLabel = (scObj, sl) => {
+      const l = window.TimeUtils.formatTimeShort(scObj?.lunch_start) || defL;
+      const d = window.TimeUtils.formatTimeShort(scObj?.dinner_start) || defD;
+      return sl === 'both' ? `${l} + ${d}` : sl === 'lunch' ? l : d;
+    };
+
     const moveLunch = slot === 'lunch' || slot === 'both';
     const moveDinner = slot === 'dinner' || slot === 'both';
+    const cMoveLunch = counterSlot === 'lunch' || counterSlot === 'both';
+    const cMoveDinner = counterSlot === 'dinner' || counterSlot === 'both';
     const sched = db.scheduled_shifts || [];
+
     const reqSc = sched.find((sc) => sc.user_id === requesterId && sc.work_date === workDate && sc.is_published !== false);
     if (!reqSc || (moveLunch && !reqSc.lunch) || (moveDinner && !reqSc.dinner)) {
       throw new Error('Non risulti in turno nello slot selezionato.');
     }
     const tgtSc = sched.find((sc) => sc.user_id === targetId && sc.work_date === workDate && sc.is_published !== false);
-    if (moveLunch && tgtSc?.lunch) throw new Error('Questo collega è già in turno a Pranzo in quella giornata.');
-    if (moveDinner && tgtSc?.dinner) throw new Error('Questo collega è già in turno a Cena in quella giornata.');
+    if (moveLunch && tgtSc?.lunch && !(counterWorkDate === workDate && cMoveLunch)) {
+      throw new Error('Questo collega è già in turno a Pranzo in quella giornata.');
+    }
+    if (moveDinner && tgtSc?.dinner && !(counterWorkDate === workDate && cMoveDinner)) {
+      throw new Error('Questo collega è già in turno a Cena in quella giornata.');
+    }
+
+    let counterTimeLabel = '';
+    if (counterWorkDate && counterSlot) {
+      const tgtCounterSc = sched.find((sc) => sc.user_id === targetId && sc.work_date === counterWorkDate && sc.is_published !== false);
+      if (!tgtCounterSc || (cMoveLunch && !tgtCounterSc.lunch) || (cMoveDinner && !tgtCounterSc.dinner)) {
+        throw new Error('Il collega non risulta in turno nella data di scambio selezionata.');
+      }
+      if (counterWorkDate !== workDate) {
+        const reqCounterSc = sched.find((sc) => sc.user_id === requesterId && sc.work_date === counterWorkDate && sc.is_published !== false);
+        if (cMoveLunch && reqCounterSc?.lunch) throw new Error('Sei già in turno a Pranzo nella giornata del collega.');
+        if (cMoveDinner && reqCounterSc?.dinner) throw new Error('Sei già in turno a Cena nella giornata del collega.');
+      }
+      counterTimeLabel = fmtLabel(tgtCounterSc, counterSlot);
+    }
 
     const dup = db.shift_swaps.find((s) =>
       s.requester_id === requesterId && s.work_date === workDate && s.status === 'pending_colleague'
@@ -1146,6 +1234,10 @@ class DemoDataService {
       id: 'swap-' + Date.now(),
       work_date: workDate,
       slot,
+      counter_work_date: counterWorkDate || null,
+      counter_slot: counterSlot || null,
+      req_time_label: fmtLabel(reqSc, slot),
+      counter_time_label: counterTimeLabel,
       requester_id: requesterId,
       target_id: targetId,
       status: 'pending_colleague',
@@ -1176,16 +1268,18 @@ class DemoDataService {
       return;
     }
 
-    // Accettazione automatica con tutti i blocchi di sicurezza:
-    if (s.work_date < window.TimeUtils.todayISO()) {
+    const todayISO = window.TimeUtils.todayISO();
+    if (s.work_date < todayISO || (s.counter_work_date && s.counter_work_date < todayISO)) {
       throw new Error('Non è possibile accettare uno scambio per un giorno già passato.');
     }
+    const datesToCheck = s.counter_work_date ? [s.work_date, s.counter_work_date] : [s.work_date];
     const hasLoggedHours = (db.shifts || []).some((sh) =>
-      sh.work_date === s.work_date && (sh.user_id === s.requester_id || sh.user_id === s.target_id)
+      datesToCheck.includes(sh.work_date) && (sh.user_id === s.requester_id || sh.user_id === s.target_id)
     );
     if (hasLoggedHours) {
       throw new Error('Non è possibile scambiare un turno con ore già registrate.');
     }
+
     const reqUser = (db.profiles || []).find((u) => u.id === s.requester_id && u.is_active);
     const tgtUser = (db.profiles || []).find((u) => u.id === s.target_id && u.is_active);
     if (!reqUser || !tgtUser || reqUser.department !== tgtUser.department) {
@@ -1194,6 +1288,8 @@ class DemoDataService {
 
     const moveLunch = s.slot === 'lunch' || s.slot === 'both';
     const moveDinner = s.slot === 'dinner' || s.slot === 'both';
+    const cMoveLunch = s.counter_slot === 'lunch' || s.counter_slot === 'both';
+    const cMoveDinner = s.counter_slot === 'dinner' || s.counter_slot === 'both';
     db.scheduled_shifts = db.scheduled_shifts || [];
 
     const reqIdx = db.scheduled_shifts.findIndex((sc) =>
@@ -1204,46 +1300,126 @@ class DemoDataService {
       throw new Error('Il turno non è più assegnato al collega (calendario modificato).');
     }
 
-    const tgtIdx = db.scheduled_shifts.findIndex((sc) => sc.user_id === s.target_id && sc.work_date === s.work_date);
-    const tgtSc = tgtIdx >= 0 ? db.scheduled_shifts[tgtIdx] : null;
-    if (moveLunch && tgtSc?.lunch) throw new Error('Sei già in turno a Pranzo in questa giornata!');
-    if (moveDinner && tgtSc?.dinner) throw new Error('Sei già in turno a Cena in questa giornata!');
+    const syncRow = (row, nextL, nextLS, nextD, nextDS) => {
+      row.lunch = nextL;
+      row.lunch_start = nextL ? nextLS : null;
+      row.dinner = nextD;
+      row.dinner_start = nextD ? nextDS : null;
+      row.is_published = nextL || nextD;
+      if (row.has_draft) {
+        row.draft_lunch = nextL;
+        row.draft_lunch_start = nextL ? nextLS : null;
+        row.draft_dinner = nextD;
+        row.draft_dinner_start = nextD ? nextDS : null;
+      }
+    };
 
-    const reqLunchStart = reqSc.lunch_start || null;
-    const reqDinnerStart = reqSc.dinner_start || null;
+    const transferOneLeg = (fromUid, toUid, dateISO, mvL, mvD) => {
+      const fIdx = db.scheduled_shifts.findIndex((sc) => sc.user_id === fromUid && sc.work_date === dateISO && sc.is_published !== false);
+      const fSc = db.scheduled_shifts[fIdx];
+      const tIdx = db.scheduled_shifts.findIndex((sc) => sc.user_id === toUid && sc.work_date === dateISO);
+      const tSc = tIdx >= 0 ? db.scheduled_shifts[tIdx] : null;
 
-    // Toglie gli slot al richiedente
-    const nextL = Boolean(reqSc.lunch) && !moveLunch;
-    const nextD = Boolean(reqSc.dinner) && !moveDinner;
-    if (!nextL && !nextD && !reqSc.has_draft) {
-      db.scheduled_shifts.splice(reqIdx, 1);
+      const origLS = fSc.lunch_start || null;
+      const origDS = fSc.dinner_start || null;
+
+      // Rimuove dal cedente (aggiornando sia pubblicato che eventuale bozza)
+      const fNextL = Boolean(fSc.lunch) && !mvL;
+      const fNextD = Boolean(fSc.dinner) && !mvD;
+      const fNextLS = fNextL ? fSc.lunch_start : null;
+      const fNextDS = fNextD ? fSc.dinner_start : null;
+      if (!fNextL && !fNextD && !fSc.has_draft) {
+        db.scheduled_shifts.splice(fIdx, 1);
+      } else {
+        fSc.lunch = fNextL;
+        fSc.lunch_start = fNextLS;
+        fSc.dinner = fNextD;
+        fSc.dinner_start = fNextDS;
+        fSc.is_published = fNextL || fNextD;
+        if (fSc.has_draft) {
+          if (mvL) { fSc.draft_lunch = false; fSc.draft_lunch_start = null; }
+          if (mvD) { fSc.draft_dinner = false; fSc.draft_dinner_start = null; }
+        }
+      }
+
+      // Aggiunge al ricevente CON L'ORARIO ESATTO DEL TURNO CEDUTO (aggiornando anche eventuale bozza)
+      if (tSc) {
+        tSc.lunch = Boolean(tSc.lunch) || mvL;
+        if (mvL) tSc.lunch_start = origLS;
+        tSc.dinner = Boolean(tSc.dinner) || mvD;
+        if (mvD) tSc.dinner_start = origDS;
+        tSc.is_published = true;
+        if (tSc.has_draft) {
+          if (mvL) { tSc.draft_lunch = true; tSc.draft_lunch_start = origLS; }
+          if (mvD) { tSc.draft_dinner = true; tSc.draft_dinner_start = origDS; }
+        }
+      } else {
+        db.scheduled_shifts.push({
+          id: 'sc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          user_id: toUid,
+          work_date: dateISO,
+          lunch: mvL,
+          lunch_start: mvL ? origLS : null,
+          dinner: mvD,
+          dinner_start: mvD ? origDS : null,
+          is_published: true,
+          has_draft: false
+        });
+      }
+    };
+
+    if (s.counter_work_date && s.counter_work_date === s.work_date) {
+      // CASO A: Scambio 2-way sullo stesso giorno (es. 19:00 <-> 19:30 oppure Pranzo <-> Cena)
+      const tgtSc = db.scheduled_shifts.find((sc) => sc.user_id === s.target_id && sc.work_date === s.work_date && sc.is_published !== false);
+      if (!tgtSc || (cMoveLunch && !tgtSc.lunch) || (cMoveDinner && !tgtSc.dinner)) {
+        throw new Error('Il tuo turno di contropartita non è più disponibile (calendario modificato).');
+      }
+      if (moveLunch && tgtSc.lunch && !cMoveLunch) throw new Error('Sei già in turno a Pranzo in questa giornata!');
+      if (moveDinner && tgtSc.dinner && !cMoveDinner) throw new Error('Sei già in turno a Cena in questa giornata!');
+
+      let rL = Boolean(reqSc.lunch), rLS = reqSc.lunch_start || null;
+      let rD = Boolean(reqSc.dinner), rDS = reqSc.dinner_start || null;
+      let tL = Boolean(tgtSc.lunch), tLS = tgtSc.lunch_start || null;
+      let tD = Boolean(tgtSc.dinner), tDS = tgtSc.dinner_start || null;
+
+      if (moveLunch && cMoveLunch) {
+        const tmp = rLS; rLS = tLS; tLS = tmp;
+      } else if (moveLunch) {
+        rL = false; rLS = null; tL = true; tLS = reqSc.lunch_start || null;
+      } else if (cMoveLunch) {
+        tL = false; tLS = null; rL = true; rLS = tgtSc.lunch_start || null;
+      }
+
+      if (moveDinner && cMoveDinner) {
+        const tmp = rDS; rDS = tDS; tDS = tmp;
+      } else if (moveDinner) {
+        rD = false; rDS = null; tD = true; tDS = reqSc.dinner_start || null;
+      } else if (cMoveDinner) {
+        tD = false; tDS = null; rD = true; rDS = tgtSc.dinner_start || null;
+      }
+
+      syncRow(reqSc, rL, rLS, rD, rDS);
+      syncRow(tgtSc, tL, tLS, tD, tDS);
     } else {
-      reqSc.lunch = nextL;
-      reqSc.lunch_start = nextL ? reqSc.lunch_start : null;
-      reqSc.dinner = nextD;
-      reqSc.dinner_start = nextD ? reqSc.dinner_start : null;
-      reqSc.is_published = nextL || nextD;
-    }
+      // CASO B: Cessione 1-way oppure Scambio 2-way su giorni diversi
+      const tgtSc1 = db.scheduled_shifts.find((sc) => sc.user_id === s.target_id && sc.work_date === s.work_date);
+      if (moveLunch && tgtSc1?.lunch) throw new Error('Sei già in turno a Pranzo in questa giornata!');
+      if (moveDinner && tgtSc1?.dinner) throw new Error('Sei già in turno a Cena in questa giornata!');
 
-    // Aggiunge gli slot al destinatario
-    if (tgtSc) {
-      tgtSc.lunch = Boolean(tgtSc.lunch) || moveLunch;
-      if (moveLunch && reqLunchStart) tgtSc.lunch_start = reqLunchStart;
-      tgtSc.dinner = Boolean(tgtSc.dinner) || moveDinner;
-      if (moveDinner && reqDinnerStart) tgtSc.dinner_start = reqDinnerStart;
-      tgtSc.is_published = true;
-    } else {
-      db.scheduled_shifts.push({
-        id: 'sc-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
-        user_id: s.target_id,
-        work_date: s.work_date,
-        lunch: moveLunch,
-        lunch_start: moveLunch ? reqLunchStart : null,
-        dinner: moveDinner,
-        dinner_start: moveDinner ? reqDinnerStart : null,
-        is_published: true,
-        has_draft: false
-      });
+      if (s.counter_work_date && s.counter_slot) {
+        const tgtSc2 = db.scheduled_shifts.find((sc) => sc.user_id === s.target_id && sc.work_date === s.counter_work_date && sc.is_published !== false);
+        if (!tgtSc2 || (cMoveLunch && !tgtSc2.lunch) || (cMoveDinner && !tgtSc2.dinner)) {
+          throw new Error('Il tuo turno di contropartita non è più disponibile (calendario modificato).');
+        }
+        const reqSc2 = db.scheduled_shifts.find((sc) => sc.user_id === s.requester_id && sc.work_date === s.counter_work_date);
+        if (cMoveLunch && reqSc2?.lunch) throw new Error('Il collega risulta già in turno a Pranzo nel giorno di contropartita.');
+        if (cMoveDinner && reqSc2?.dinner) throw new Error('Il collega risulta già in turno a Cena nel giorno di contropartita.');
+      }
+
+      transferOneLeg(s.requester_id, s.target_id, s.work_date, moveLunch, moveDinner);
+      if (s.counter_work_date && s.counter_slot) {
+        transferOneLeg(s.target_id, s.requester_id, s.counter_work_date, cMoveLunch, cMoveDinner);
+      }
     }
 
     s.status = 'approved';
@@ -1941,12 +2117,22 @@ class SupabaseDataService {
     if (error) throw new Error(error.message);
   }
 
-  async createShiftSwap({ targetId, workDate, slot, note }) {
+  async getColleagueSwappableShifts(_userId, targetId) {
+    const { data, error } = await this.client.rpc('get_colleague_swappable_shifts', {
+      p_target_id: targetId
+    });
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
+
+  async createShiftSwap({ targetId, workDate, slot, note, counterWorkDate = null, counterSlot = null }) {
     const { data, error } = await this.client.rpc('create_shift_swap', {
       p_target_id: targetId,
       p_work_date: workDate,
       p_slot: slot,
-      p_note: (note || '').trim()
+      p_note: (note || '').trim(),
+      p_counter_work_date: counterWorkDate || null,
+      p_counter_slot: counterSlot || null
     });
     if (error) throw new Error(error.message);
     return data;
