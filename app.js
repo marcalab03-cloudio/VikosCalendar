@@ -10,7 +10,7 @@ const state = {
   empYear: new Date().getFullYear(),
   empMonth: new Date().getMonth(),
   empAnnYear: new Date().getFullYear(),
-  empWeekMonday: TU.getMondayOfWeek(new Date()),
+  empWeekMonday: TU.getMondayOfWeek(TU.businessNowDate()),
   heroCards: [], // ultimi 7 turni (oggi + 6 precedenti)
   heroIndex: 0,
   todayContext: null,
@@ -747,8 +747,10 @@ async function renderMissingShiftsBanner() {
 async function renderTodayHero(keepIndex = false) {
   const prevDateISO = keepIndex ? state.heroCards[state.heroIndex]?.dateISO : null;
   const todayISO = TU.todayISO();
+  const businessDate = TU.businessNowDate();
+  const businessTodayISO = TU.toDateISO(businessDate);
   const now = new Date();
-  const monday = TU.getMondayOfWeek(now);
+  const monday = TU.getMondayOfWeek(businessDate);
   const weekDays = TU.getWeekDays(monday);
   const startISO = weekDays[0];
   // Carica fino a 4 settimane avanti così include TUTTI i turni già programmati anche nelle settimane successive
@@ -810,10 +812,10 @@ async function renderTodayHero(keepIndex = false) {
 
   if (prevDateISO) {
     const idx = state.heroCards.findIndex((c) => c.dateISO === prevDateISO);
-    state.heroIndex = idx >= 0 ? idx : Math.max(0, sortedDates.indexOf(todayISO));
+    state.heroIndex = idx >= 0 ? idx : Math.max(0, sortedDates.indexOf(businessTodayISO));
   } else {
-    // All'apertura mostra SEMPRE il giorno corrente (OGGI)
-    const todayIdx = sortedDates.indexOf(todayISO);
+    // All'apertura mostra SEMPRE il giorno lavorativo corrente (cambia alle 03:00 di notte)
+    const todayIdx = sortedDates.indexOf(businessTodayISO);
     state.heroIndex = todayIdx >= 0 ? todayIdx : 0;
   }
   drawCurrentHeroCard();
@@ -825,23 +827,25 @@ function drawCurrentHeroCard() {
   state.todayContext = ctx;
 
   const todayISO = TU.todayISO();
-  const yestISO = TU.yesterdayISO();
-  const tom = new Date();
-  tom.setDate(tom.getDate() + 1);
-  const tomISO = TU.toDateISO(tom);
+  const bizDate = TU.businessNowDate();
+  const bizTodayISO = TU.toDateISO(bizDate);
+  const bizYest = new Date(bizDate.getFullYear(), bizDate.getMonth(), bizDate.getDate() - 1);
+  const bizYestISO = TU.toDateISO(bizYest);
+  const bizTom = new Date(bizDate.getFullYear(), bizDate.getMonth(), bizDate.getDate() + 1);
+  const bizTomISO = TU.toDateISO(bizTom);
   const [y, m, d] = ctx.dateISO.split('-').map(Number);
   const dt = new Date(y, m - 1, d);
 
   const heroEl = $('emp-today-hero');
   heroEl.classList.toggle('is-off', !ctx.sched && !ctx.shift);
 
-  $('today-hero-eyebrow').textContent = ctx.dateISO === todayISO
+  $('today-hero-eyebrow').textContent = ctx.dateISO === bizTodayISO
     ? 'OGGI'
-    : ctx.dateISO === yestISO
+    : ctx.dateISO === bizYestISO
       ? 'IERI'
-      : ctx.dateISO === tomISO
+      : ctx.dateISO === bizTomISO
         ? 'DOMANI'
-        : ctx.dateISO > todayISO
+        : ctx.dateISO > bizTodayISO
           ? 'PROSSIMO GIORNO'
           : 'GIORNO PASSATO';
 
@@ -1261,6 +1265,7 @@ async function renderEmployeeWeek() {
     cowByDate.get(cw.work_date).push(cw.full_name.split(' ')[0]);
   }
   const todayISO = TU.todayISO();
+  const bizTodayISO = TU.businessTodayISO();
 
   const grid = $('emp-week-grid');
   grid.innerHTML = '';
@@ -1303,7 +1308,7 @@ async function renderEmployeeWeek() {
             : 'is-off';
 
     const cell = document.createElement('div');
-    cell.className = `emp-week-cell ${stateClass} ${iso === todayISO ? 'today' : ''}`;
+    cell.className = `emp-week-cell ${stateClass} ${iso === bizTodayISO ? 'today' : ''}`;
 
     let slotsHtml = '<div class="slot-off">Riposo</div>';
     if (sc) {
@@ -1368,7 +1373,7 @@ async function renderEmployeeWeek() {
       ? `<div class="week-cow-mini">👥 ${dayCows.length}</div>`
       : '';
 
-    const todayPill = iso === todayISO ? '<span class="week-today-tag">OGGI</span>' : '';
+    const todayPill = iso === bizTodayISO ? '<span class="week-today-tag">OGGI</span>' : '';
     cell.innerHTML = `
       <div class="emp-week-day">${dayShort} ${todayPill}</div>
       <div class="emp-week-date">${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}</div>

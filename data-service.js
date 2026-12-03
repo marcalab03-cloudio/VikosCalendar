@@ -18,6 +18,19 @@ window.TimeUtils = {
     return this.toDateISO(new Date());
   },
 
+  // Giornata lavorativa ristorazione: fino alle 03:00 di notte conta ancora il giorno precedente
+  businessNowDate(cutoffHour = 3) {
+    const d = new Date();
+    if (d.getHours() < cutoffHour) {
+      d.setDate(d.getDate() - 1);
+    }
+    return d;
+  },
+
+  businessTodayISO(cutoffHour = 3) {
+    return this.toDateISO(this.businessNowDate(cutoffHour));
+  },
+
   yesterdayISO() {
     const d = new Date();
     d.setDate(d.getDate() - 1);
