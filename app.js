@@ -706,41 +706,59 @@ async function checkNewScheduledShifts() {
   }
 }
 
-// Promemoria "Turni dimenticati": ultimi 14 giorni in cui il dipendente era in turno ma non ha inserito le ore
+// Promemoria "Turni senza ore": ultimi 31 giorni (coerente con blocco saldo mensile e cambio giorno alle 03:00)
 async function renderMissingShiftsBanner() {
   const banner = $('emp-missing-shifts-banner');
   const btnsEl = $('emp-missing-shifts-btns');
-  const now = new Date();
-  const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 14);
+  const bizNow = TU.businessNowDate();
+  const yest = new Date(bizNow.getFullYear(), bizNow.getMonth(), bizNow.getDate() - 1);
+  const start = new Date(bizNow.getFullYear(), bizNow.getMonth(), bizNow.getDate() - 31);
   const startISO = TU.toDateISO(start);
   const yestISO = TU.toDateISO(yest);
 
   const [pastSched, pastShifts, yearPays, prevYearPays] = await Promise.all([
     db.getUserScheduledRange(state.user.id, startISO, yestISO),
     db.getUserShiftsRange(state.user.id, startISO, yestISO),
-    db.getUserYearPayments(state.user.id, now.getFullYear()),
-    now.getMonth() === 0 ? db.getUserYearPayments(state.user.id, now.getFullYear() - 1) : Promise.resolve([])
+    db.getUserYearPayments(state.user.id, bizNow.getFullYear()),
+    bizNow.getMonth() === 0 ? db.getUserYearPayments(state.user.id, bizNow.getFullYear() - 1) : Promise.resolve([])
   ]);
 
-  const loggedDates = new Set(pastShifts.map((s) => s.work_date));
+  const shiftByDate = new Map(
+    pastShifts.filter((s) => s.status !== 'rejected').map((s) => [s.work_date, s])
+  );
   const paidMonths = new Set([...yearPays, ...prevYearPays].filter((p) => p.is_paid).map((p) => p.year_month));
 
-  const missing = pastSched
-    .filter((sc) => !loggedDates.has(sc.work_date) && !paidMonths.has(sc.work_date.slice(0, 7)))
-    .sort((a, b) => b.work_date.localeCompare(a.work_date));
+  const missing = [];
+  for (const sc of pastSched) {
+    if (paidMonths.has(sc.work_date.slice(0, 7))) continue;
+    const sh = shiftByDate.get(sc.work_date);
+    const missL = Boolean(sc.lunch) && !(sh && sh.lunch_start && sh.lunch_end);
+    const missD = Boolean(sc.dinner) && !(sh && sh.dinner_start && sh.dinner_end);
+    if (missL || missD) {
+      missing.push({ work_date: sc.work_date, missL, missD });
+    }
+  }
+  missing.sort((a, b) => b.work_date.localeCompare(a.work_date));
 
   if (missing.length === 0) {
     banner.classList.add('hidden');
     return;
   }
 
-  $('emp-missing-shifts-text').innerHTML = `<strong>⏰ Hai ${missing.length} ${missing.length === 1 ? 'turno passato senza ore inserite' : 'turni passati senza ore inserite'}:</strong>`;
-  btnsEl.innerHTML = missing.slice(0, 5).map((sc) => `
-    <button type="button" class="btn btn-secondary btn-sm" data-fill-missing="${sc.work_date}">
-      ${formatDayLabel(sc.work_date)}
-    </button>
-  `).join('');
+  $('emp-missing-shifts-text').innerHTML = `
+    <strong>⚠️ Hai ${missing.length} ${missing.length === 1 ? 'turno senza ore da inserire' : 'turni senza ore da inserire'}</strong>
+    <div class="small-text muted">Tocca un giorno qui sotto per segnarle subito (necessario per saldare il mese)</div>
+  `;
+  const shown = missing.slice(0, 8);
+  const extraCount = missing.length - shown.length;
+  btnsEl.innerHTML = shown.map((m) => {
+    const slotTag = m.missL && m.missD ? '☀️+🌙' : m.missL ? '☀️ Pranzo' : '🌙 Cena';
+    return `
+      <button type="button" class="btn btn-secondary btn-sm" data-fill-missing="${m.work_date}">
+        ⏱️ ${formatDayLabel(m.work_date)} (${slotTag})
+      </button>
+    `;
+  }).join('') + (extraCount > 0 ? `<span class="small-text muted" style="align-self:center;">+ altri ${extraCount}</span>` : '');
   banner.classList.remove('hidden');
 }
 
@@ -3812,6 +3830,88 @@ function bindEvents() {
     }
   }
 
+  async function shareDeptWeekOnWhatsApp(deptKey, label, emoji) {
+    const days = TU.getWeekDays(state.admWeekMonday);
+    const [employees, scheduled, notices] = await Promise.all([
+      db.getSchedulableEmployees(),
+      db.getAllScheduledRange(days[0], days[6]),
+      db.getNoticesRange(days[0], days[6])
+    ]);
+    const deptEmps = employees.filter((e) => e.is_active && (deptKey === 'cucina' ? e.department === 'cucina' : e.department !== 'cucina'));
+    const deptIds = new Set(deptEmps.map((e) => e.id));
+    const deptSched = scheduled.filter((sc) => deptIds.has(sc.user_id));
+
+    const hasAny = deptSched.some((sc) => sc.eff_lunch || sc.eff_dinner);
+    if (!hasAny) {
+      showToast(`Nessun turno inserito per ${label} in questa settimana.`);
+      return;
+    }
+    const hasDraft = deptSched.some((sc) => sc.is_draft);
+    if (hasDraft && !confirm(`Hai modifiche in bozza non ancora pubblicate per ${label}. Vuoi inviare comunque questi turni su WhatsApp?`)) {
+      return;
+    }
+
+    const schedMap = new Map(deptSched.map((sc) => [`${sc.user_id}_${sc.work_date}`, sc]));
+    const noticeMap = new Map(notices.map((n) => [n.work_date, n.message]));
+    const lines = [
+      `${emoji} *TURNI ${label.toUpperCase()} — Vikos*`,
+      `📅 Settimana ${formatWeekRangeLabel(state.admWeekMonday)}`,
+      ''
+    ];
+
+    for (const iso of days) {
+      const lunchList = [];
+      const dinnerList = [];
+      for (const emp of deptEmps) {
+        const sc = schedMap.get(`${emp.id}_${iso}`);
+        if (!sc) continue;
+        const name = formatShortPersonName(emp.full_name);
+        if (sc.eff_lunch) {
+          const lt = TU.formatTimeShort(sc.eff_lunch_start || getDefaultSlotStart('lunch', emp.department));
+          lunchList.push({ name, time: lt });
+        }
+        if (sc.eff_dinner) {
+          const dt = TU.formatTimeShort(sc.eff_dinner_start || getDefaultSlotStart('dinner', emp.department));
+          dinnerList.push({ name, time: dt });
+        }
+      }
+      const sortFn = (a, b) => a.time.localeCompare(b.time) || a.name.localeCompare(b.name, 'it');
+      lunchList.sort(sortFn);
+      dinnerList.sort(sortFn);
+
+      const lClosed = isRestaurantSlotClosed(iso, 'lunch');
+      const dClosed = isRestaurantSlotClosed(iso, 'dinner');
+      const dayTitle = formatDayLabel(iso).replace(/^./, (c) => c.toUpperCase());
+      lines.push(`*${dayTitle}*`);
+      if (lClosed && dClosed && lunchList.length === 0 && dinnerList.length === 0) {
+        lines.push('🚪 Chiuso tutto il giorno');
+      } else {
+        const lStr = lunchList.length
+          ? lunchList.map((p) => `${p.name} (${p.time})`).join(', ')
+          : (lClosed ? '🚪 Chiuso' : '—');
+        const dStr = dinnerList.length
+          ? dinnerList.map((p) => `${p.name} (${p.time})`).join(', ')
+          : (dClosed ? '🚪 Chiuso' : '—');
+        lines.push(`☀️ Pranzo: ${lStr}`);
+        lines.push(`🌙 Cena: ${dStr}`);
+      }
+      const dayNotice = noticeMap.get(iso);
+      if (dayNotice) lines.push(`📢 Avviso: ${dayNotice}`);
+      lines.push('');
+    }
+
+    const text = lines.join('\n').trim();
+    state.lastSharedWaText = text;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    window.open(waUrl, '_blank', 'noopener');
+    showToast(`Turni ${label} pronti per WhatsApp (copiati anche negli appunti)!`);
+  }
+
+  $('btn-wa-cucina').addEventListener('click', () => shareDeptWeekOnWhatsApp('cucina', 'Cucina', '👨‍🍳'));
+  $('btn-wa-sala').addEventListener('click', () => shareDeptWeekOnWhatsApp('sala', 'Sala', '🍽️'));
   $('btn-copy-cucina').addEventListener('click', () => copyDeptFromPrevWeek('cucina', 'Cucina'));
   $('btn-copy-sala').addEventListener('click', () => copyDeptFromPrevWeek('sala', 'Sala'));
 
